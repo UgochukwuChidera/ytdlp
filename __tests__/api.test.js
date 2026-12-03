@@ -67,7 +67,14 @@ jest.unstable_mockModule('../src/download-queue.js', () => {
 });
 
 jest.unstable_mockModule('../src/output-defaults.js', () => {
-  let defaults = { videoFormat: 'mp4', audioFormat: 'm4a' };
+  let defaults = {
+    videoFormat: 'mp4',
+    audioFormat: 'm4a',
+    quality: '1080p',
+    applyDefaults: true,
+    applyDefaultsHome: true,
+    applyDefaultsChannels: true,
+  };
   // Plain functions: jest.resetAllMocks() runs before every test and would
   // otherwise strip jest.fn implementations back to undefined.
   const getOutputDefaults = () => ({ ...defaults });
@@ -78,12 +85,31 @@ jest.unstable_mockModule('../src/output-defaults.js', () => {
     if (patch.audioFormat && !['mp3', 'm4a', 'opus', 'flac', 'wav'].includes(patch.audioFormat)) {
       throw new Error('Invalid audioFormat');
     }
+    if (patch.quality && !['best', '2160p', '1440p', '1080p', '720p', '480p', '360p'].includes(patch.quality)) {
+      throw new Error('Invalid quality');
+    }
+    for (const key of ['applyDefaults', 'applyDefaultsHome', 'applyDefaultsChannels']) {
+      if (key in patch && typeof patch[key] !== 'boolean') {
+        throw new Error(`Invalid ${key}`);
+      }
+    }
     defaults = { ...defaults, ...patch };
     return { ...defaults };
+  };
+  const getEffectiveDefaults = (area) => {
+    if (!defaults.applyDefaults) return null;
+    if (area === 'home' && !defaults.applyDefaultsHome) return null;
+    if (area === 'channels' && !defaults.applyDefaultsChannels) return null;
+    return {
+      videoFormat: defaults.videoFormat,
+      audioFormat: defaults.audioFormat,
+      quality: defaults.quality,
+    };
   };
   return {
     getOutputDefaults,
     setOutputDefaults,
+    getEffectiveDefaults,
     defaultContainer: () => (defaults.videoFormat === 'auto' ? undefined : defaults.videoFormat),
   };
 });
@@ -97,6 +123,8 @@ jest.unstable_mockModule('../src/channel-manager.js', () => {
   const mockGetChannel = jest.fn((id) => id === 'channel-1' ? { id: 'channel-1', name: 'Test Channel' } : null);
   const mockUpdateChannel = jest.fn((id) => id === 'channel-1' ? { id: 'channel-1', name: 'Updated' } : null);
   const mockScrapeChannelVideos = jest.fn(() => Promise.resolve([{ id: 'vid-1', title: 'Test Video', url: 'https://youtube.com/watch?v=test', type: 'video' }]));
+  const mockOnChannels = jest.fn(() => () => {});
+  const mockRefreshChannelMetadata = jest.fn((id) => Promise.resolve(id === 'channel-1' ? { id: 'channel-1', name: 'Test Channel' } : null));
 
   return {
     subscribe: mockSubscribe,
@@ -105,6 +133,8 @@ jest.unstable_mockModule('../src/channel-manager.js', () => {
     getChannel: mockGetChannel,
     updateChannel: mockUpdateChannel,
     scrapeChannelVideos: mockScrapeChannelVideos,
+    onChannels: mockOnChannels,
+    refreshChannelMetadata: mockRefreshChannelMetadata,
   };
 });
 
@@ -154,6 +184,10 @@ beforeEach(() => {
   ]);
   channelManager.getChannel.mockImplementation((id) => id === 'channel-1' ? { id: 'channel-1', name: 'Test Channel' } : null);
   channelManager.scrapeChannelVideos.mockResolvedValue([{ id: 'vid-1', title: 'Test Video', url: 'https://youtube.com/watch?v=test', type: 'video' }]);
+  channelManager.onChannels.mockImplementation(() => () => {});
+  channelManager.refreshChannelMetadata.mockImplementation((id) => Promise.resolve(
+    id === 'channel-1' ? { id: 'channel-1', name: 'Test Channel' } : null,
+  ));
 
   binaryManager.getLatestYtdlpVersion.mockResolvedValue('2026.03.17');
   binaryManager.getLatestFfmpegVersion.mockResolvedValue('7.0.2');
@@ -198,7 +232,14 @@ describe('API Endpoints', () => {
   describe('GET/POST /api/output-defaults', () => {
     it('returns the saved output defaults', async () => {
       const res = await request(app).get('/api/output-defaults').expect(200);
-      expect(res.body).toEqual({ videoFormat: 'mp4', audioFormat: 'm4a' });
+      expect(res.body).toEqual({
+        videoFormat: 'mp4',
+        audioFormat: 'm4a',
+        quality: '1080p',
+        applyDefaults: true,
+        applyDefaultsHome: true,
+        applyDefaultsChannels: true,
+      });
     });
 
     it('saves a valid default', async () => {
@@ -206,13 +247,37 @@ describe('API Endpoints', () => {
         .post('/api/output-defaults')
         .send({ videoFormat: 'webm' })
         .expect(200);
-      expect(res.body).toEqual({ videoFormat: 'webm', audioFormat: 'm4a' });
+      expect(res.body).toMatchObject({ videoFormat: 'webm', audioFormat: 'm4a', quality: '1080p' });
+    });
+
+    it('saves a valid resolution and toggle', async () => {
+      const res = await request(app)
+        .post('/api/output-defaults')
+        .send({ quality: '720p', applyDefaultsChannels: false })
+        .expect(200);
+      expect(res.body).toMatchObject({ quality: '720p', applyDefaultsChannels: false });
     });
 
     it('rejects an unknown container', async () => {
       const res = await request(app)
         .post('/api/output-defaults')
         .send({ videoFormat: 'avi' })
+        .expect(400);
+      expect(res.body).toHaveProperty('error');
+    });
+
+    it('rejects an unknown resolution', async () => {
+      const res = await request(app)
+        .post('/api/output-defaults')
+        .send({ quality: '9000p' })
+        .expect(400);
+      expect(res.body).toHaveProperty('error');
+    });
+
+    it('rejects a non-boolean toggle', async () => {
+      const res = await request(app)
+        .post('/api/output-defaults')
+        .send({ applyDefaults: 'yes' })
         .expect(400);
       expect(res.body).toHaveProperty('error');
     });
@@ -294,6 +359,18 @@ describe('API Endpoints', () => {
       expect(downloadQueue.addJob).toHaveBeenCalledWith('https://example.com/video', {
         url: 'https://example.com/video',
         formatSelector: '137+bestaudio',
+      });
+    });
+
+    it('passes the video title through to the queued job', async () => {
+      const res = await request(app)
+        .post('/api/download/queue')
+        .send({ url: 'https://example.com/video', title: 'Actual Video Title' })
+        .expect(201);
+      expect(res.body).toHaveProperty('jobId', 'mock-job-id-123');
+      expect(downloadQueue.addJob).toHaveBeenCalledWith('https://example.com/video', {
+        url: 'https://example.com/video',
+        title: 'Actual Video Title',
       });
     });
   });
@@ -387,6 +464,26 @@ describe('API Endpoints', () => {
       expect(res.body.jobs[0]).toHaveProperty('url');
       expect(downloadQueue.addJob).toHaveBeenCalledTimes(2);
     });
+
+    it('passes each video title through to its batch job', async () => {
+      await request(app)
+        .post('/api/download/queue/batch')
+        .send({
+          urls: ['https://example.com/video1', 'https://example.com/video2'],
+          titles: ['First Video', 'Second Video'],
+        })
+        .expect(201);
+      expect(downloadQueue.addJob).toHaveBeenNthCalledWith(
+        1,
+        'https://example.com/video1',
+        expect.objectContaining({ title: 'First Video' }),
+      );
+      expect(downloadQueue.addJob).toHaveBeenNthCalledWith(
+        2,
+        'https://example.com/video2',
+        expect.objectContaining({ title: 'Second Video' }),
+      );
+    });
   });
 
   describe('GET /api/channels', () => {
@@ -461,6 +558,23 @@ describe('API Endpoints', () => {
     });
   });
 
+  describe('POST /api/channels/:id/refresh', () => {
+    it('returns 200 with the refreshed channel', async () => {
+      const res = await request(app)
+        .post('/api/channels/channel-1/refresh')
+        .expect(200);
+      expect(res.body).toHaveProperty('channel');
+      expect(res.body.channel.name).toBe('Test Channel');
+    });
+
+    it('returns 404 when channel not found', async () => {
+      const res = await request(app)
+        .post('/api/channels/nonexistent/refresh')
+        .expect(404);
+      expect(res.body).toEqual({ error: 'Channel not found' });
+    });
+  });
+
   describe('POST /api/channels/:id/scrape', () => {
     it('returns 200 with scraped videos array', async () => {
       const res = await request(app)
@@ -471,6 +585,28 @@ describe('API Endpoints', () => {
       expect(Array.isArray(res.body.results)).toBe(true);
       expect(res.body.results[0]).toHaveProperty('id');
       expect(res.body.results[0]).toHaveProperty('title');
+    });
+
+    it('forwards type filters and pagination to the scraper', async () => {
+      channelManager.scrapeChannelVideos.mockResolvedValueOnce({
+        results: [{ id: 'vid-2', title: 'Second Video', url: 'https://youtube.com/watch?v=vid-2' }],
+        hasMore: true,
+        nextOffset: 30,
+        errors: [],
+      });
+
+      const res = await request(app)
+        .post('/api/channels/channel-1/scrape')
+        .send({ types: ['shorts'], offset: 0, limit: 30 })
+        .expect(200);
+      expect(channelManager.scrapeChannelVideos).toHaveBeenCalledWith('channel-1', {
+        types: ['shorts'],
+        offset: 0,
+        limit: 30,
+      });
+      expect(res.body.results).toHaveLength(1);
+      expect(res.body.hasMore).toBe(true);
+      expect(res.body.nextOffset).toBe(30);
     });
 
     it('returns 500 when channel not found', async () => {
@@ -533,6 +669,32 @@ describe('API Endpoints', () => {
         .get('/api/metadata')
         .expect(400);
       expect(res.body).toEqual({ error: 'URL is required' });
+    });
+
+    it('fetches only the video when the URL includes a playlist', async () => {
+      const url = 'https://www.youtube.com/watch?v=abc&list=PL123';
+      const res = await request(app)
+        .get('/api/metadata')
+        .query({ url })
+        .expect(200);
+      expect(res.body).toHaveProperty('formats');
+      expect(runner.dumpJson).toHaveBeenCalledWith(url, [
+        '--no-playlist',
+        '--prefer-free-formats',
+        '--youtube-skip-dash-manifest',
+      ]);
+    });
+
+    it('accepts a scheme-less YouTube Music URL', async () => {
+      const res = await request(app)
+        .get('/api/metadata')
+        .query({ url: 'music.youtube.com/watch?v=abc' })
+        .expect(200);
+      expect(res.body).toHaveProperty('formats');
+      expect(runner.dumpJson).toHaveBeenCalledWith(
+        'https://music.youtube.com/watch?v=abc',
+        ['--no-playlist', '--prefer-free-formats', '--youtube-skip-dash-manifest'],
+      );
     });
   });
 

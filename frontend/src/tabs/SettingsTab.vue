@@ -66,6 +66,13 @@
       <!-- Output defaults -->
       <div class="concurrency-row">
         <div>
+          <label class="concurrency-label" for="quality-default">Default resolution</label>
+          <span class="concurrency-hint">Used to pre-fill new downloads. 1080p is a safe default for most machines.</span>
+        </div>
+        <BaseSelect id="quality-default" :model-value="outputDefaults.quality" :options="qualityDefaultOptions" aria-label="Default resolution" @change="v => setOutputDefault('quality', v)" />
+      </div>
+      <div class="concurrency-row">
+        <div>
           <label class="concurrency-label" for="video-default">Default video container</label>
           <span class="concurrency-hint">Used unless a download picks its own. Auto lets yt-dlp choose.</span>
         </div>
@@ -77,6 +84,32 @@
           <span class="concurrency-hint">Used for audio-only downloads. m4a avoids re-encoding.</span>
         </div>
         <BaseSelect id="audio-default" :model-value="outputDefaults.audioFormat" :options="audioDefaultOptions" aria-label="Default audio format" @change="v => setOutputDefault('audioFormat', v)" />
+      </div>
+      <div class="concurrency-row">
+        <div>
+          <label class="concurrency-label" for="apply-defaults">Use download defaults</label>
+          <span class="concurrency-hint">When off, Home and Channels start from 1080p and Auto instead of your saved defaults.</span>
+        </div>
+        <div class="checkbox-wrap">
+          <input id="apply-defaults" type="checkbox" :checked="outputDefaults.applyDefaults" @change="setOutputDefault('applyDefaults', $event.target.checked)">
+          <span class="checkbox-label">Enabled</span>
+        </div>
+      </div>
+      <div class="concurrency-row">
+        <div>
+          <label class="concurrency-label">Apply defaults in</label>
+          <span class="concurrency-hint">Turn saved defaults on or off per area. Per-download selections still override them.</span>
+        </div>
+        <div class="default-areas">
+          <label class="checkbox-wrap">
+            <input type="checkbox" :disabled="!outputDefaults.applyDefaults" :checked="outputDefaults.applyDefaultsHome" @change="setOutputDefault('applyDefaultsHome', $event.target.checked)">
+            <span class="checkbox-label">Home</span>
+          </label>
+          <label class="checkbox-wrap">
+            <input type="checkbox" :disabled="!outputDefaults.applyDefaults" :checked="outputDefaults.applyDefaultsChannels" @change="setOutputDefault('applyDefaultsChannels', $event.target.checked)">
+            <span class="checkbox-label">Channels</span>
+          </label>
+        </div>
       </div>
 
       <div v-if="showProgress" class="setup-progress">
@@ -227,6 +260,15 @@ const audioDefaultOptions = [
   { value: 'flac', label: 'flac' },
   { value: 'wav', label: 'wav' },
 ]
+const qualityDefaultOptions = [
+  { value: '1080p', label: '1080p (recommended)' },
+  { value: '720p', label: '720p' },
+  { value: '480p', label: '480p' },
+  { value: '360p', label: '360p' },
+  { value: '1440p', label: '1440p' },
+  { value: '2160p', label: '2160p (4K)' },
+  { value: 'best', label: 'Best available (may be 4K)' },
+]
 
 // ══════════════ SYSTEM (binaries + concurrency) ══════════════
 const binaries = ref([
@@ -243,7 +285,14 @@ const ffmpegStatus = ref('')
 const ytdlpPercent = ref(0)
 const ffmpegPercent = ref(0)
 const concurrency = ref(5)
-const outputDefaults = ref({ videoFormat: 'mp4', audioFormat: 'm4a' })
+const outputDefaults = ref({
+  videoFormat: 'mp4',
+  audioFormat: 'm4a',
+  quality: '1080p',
+  applyDefaults: true,
+  applyDefaultsHome: true,
+  applyDefaultsChannels: true,
+})
 
 let setupEventSource = null
 
@@ -332,6 +381,10 @@ async function fetchOutputDefaults() {
       outputDefaults.value = {
         videoFormat: data.videoFormat || 'mp4',
         audioFormat: data.audioFormat || 'm4a',
+        quality: data.quality || '1080p',
+        applyDefaults: data.applyDefaults !== false,
+        applyDefaultsHome: data.applyDefaultsHome !== false,
+        applyDefaultsChannels: data.applyDefaultsChannels !== false,
       }
     }
   } catch (e) {
@@ -803,6 +856,12 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.default-areas {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 .checkbox-wrap input[type="checkbox"] {
   width: 18px;

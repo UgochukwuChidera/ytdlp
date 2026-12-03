@@ -5,15 +5,17 @@ import path from 'path';
 import { getBinDir, resolveBinary } from './binary-manager.js';
 import { DOWNLOADS_DIR, BIN_DIR, DATA_DIR, ensureDir } from './paths.js';
 import {
-    isValidVideoUrl,
+    normalizeVideoUrl,
     sanitizeOutputTemplate,
     filterExtraArgs,
     buildQualityArgs,
+    fallbackFormatSelector,
     extractFilename,
     createProgressTracker,
+    DEFAULT_VIDEO_QUALITY,
 } from './ytdlp-args.js';
 import { savedOptionsToArgs } from './saved-options.js';
-import { getOutputDefaults, defaultContainer } from './output-defaults.js';
+import { getEffectiveDefaults } from './output-defaults.js';
 
 // Download jobs run in independent yt-dlp subprocesses; fill every slot by
 // default so batches are not serialized. Users can pick 1–10 in Settings.
@@ -92,7 +94,8 @@ function loadPersistedJobs() {
 
     for (const item of raw.slice(-MAX_TRACKED_JOBS)) {
         if (!item || typeof item !== 'object') continue;
-        if (typeof item.id !== 'string' || !isValidVideoUrl(item.url)) continue;
+        const itemUrl = normalizeVideoUrl(item.url);
+        if (typeof item.id !== 'string' || !itemUrl) continue;
         const status = item.status === 'downloading' ? 'queued' : item.status;
         if (!VALID_STATUS.has(status)) continue;
         const options = item.options && typeof item.options === 'object' && !Array.isArray(item.options)
@@ -103,8 +106,8 @@ function loadPersistedJobs() {
         }
         jobs.set(item.id, {
             id: item.id,
-            url: item.url,
-            title: typeof item.title === 'string' ? item.title.slice(0, 300) : item.url,
+            url: itemUrl,
+            title: typeof item.title === 'string' ? item.title.slice(0, 300) : itemUrl,
             status,
             progress: Number.isFinite(item.progress) ? Math.min(100, Math.max(0, item.progress)) : 0,
             createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
@@ -175,7 +178,8 @@ export function getConcurrency() {
 }
 
 export function addJob(url, options = {}) {
-    if (!isValidVideoUrl(url)) {
+    const normalizedUrl = normalizeVideoUrl(url);
+    if (!normalizedUrl) {
         throw new Error('Invalid URL');
     }
     const outputTemplate = options.outputTemplate;
@@ -184,27 +188,32 @@ export function addJob(url, options = {}) {
     }
     ensureDir(BIN_DIR);
     const id = generateId();
-    const { title: titleOption, format: formatOption, audioFormat: audioFormatOption, ...restOptions } = options;
-    const defaults = getOutputDefaults();
-    const has = (key) => Object.prototype.hasOwnProperty.call(options, key);
+    const { title: titleOption, format: formatOption, audioFormat: audioFormatOption, area, ...restOptions } = options;
+    const effective = getEffectiveDefaults(area);
+    const has = (key) => options[key] !== undefined;
     // An explicitly sent 'auto' means "no container constraint" and must not
     // be replaced by the saved default.
     const format = has('format')
         ? (formatOption === 'auto' ? undefined : formatOption)
-        : defaultContainer();
+        : (effective && effective.videoFormat !== 'auto' ? effective.videoFormat : undefined);
+    const definedRest = Object.fromEntries(
+        Object.entries(restOptions).filter(([, value]) => value !== undefined),
+    );
     const job = {
         id,
-        url,
-        title: typeof titleOption === 'string' ? titleOption.slice(0, 300) : url,
+        url: normalizedUrl,
+        title: typeof titleOption === 'string' ? titleOption.slice(0, 300) : normalizedUrl,
         status: 'queued',
         progress: 0,
         createdAt: Date.now(),
         options: {
             format,
-            quality: 'best',
+            quality: effective ? effective.quality : DEFAULT_VIDEO_QUALITY,
             audioOnly: false,
-            audioFormat: has('audioFormat') ? audioFormatOption : defaults.audioFormat,
-            ...restOptions,
+            audioFormat: has('audioFormat')
+                ? audioFormatOption
+                : (effective ? effective.audioFormat : 'm4a'),
+            ...definedRest,
         },
         _process: null,
     };
@@ -358,23 +367,31 @@ async function executeJob(job) {
         const downloadsDir = DOWNLOADS_DIR;
         ensureDir(downloadsDir);
 
-        if (!isValidVideoUrl(job.url)) {
+        const jobUrl = normalizeVideoUrl(job.url);
+        if (!jobUrl) {
             job.status = 'failed';
             job.error = 'Invalid URL';
             emitProgress(job);
             return;
         }
+        job.url = jobUrl;
 
         const extraArgs = [
             ...filterExtraArgs(job.options.extraArgs),
             ...savedOptionsToArgs(),
         ];
-        const args = buildQualityArgs(job.options, { binDir, downloadsDir, extraArgs });
-        args.push('--newline', '--progress', '--no-simulate');
-        args.push('--print', 'after_move:filename');
-        args.push('--', job.url);
+        const makeArgs = (formatSelector) => {
+            const options = formatSelector
+                ? { ...job.options, formatSelector }
+                : job.options;
+            const args = buildQualityArgs(options, { binDir, downloadsDir, extraArgs });
+            args.push('--newline', '--progress', '--no-simulate');
+            args.push('--print', 'after_move:filename');
+            args.push('--', jobUrl);
+            return args;
+        };
 
-        return await new Promise((resolve) => {
+        const runAttempt = (args, formatSelector = job.options.formatSelector) => new Promise((resolve) => {
             const proc = spawn(ytdlpBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
             job._process = proc;
             let filename = '';
@@ -385,9 +402,9 @@ async function executeJob(job) {
             // or stderr — so watch both.
             // A single explicit format (or audio extraction) produces one file;
             // a "+" selector downloads and merges two.
-            const singleFormat = typeof job.options.formatSelector === 'string' &&
-                job.options.formatSelector.trim() &&
-                !job.options.formatSelector.includes('+');
+            const singleFormat = typeof formatSelector === 'string' &&
+                formatSelector.trim() &&
+                !formatSelector.includes('+');
             const expectedFiles = job.options.audioOnly || singleFormat ? 1 : 2;
             job.expectedFiles = expectedFiles;
             job.fileIndex = 1;
@@ -421,31 +438,49 @@ async function executeJob(job) {
 
                 if (wasCancelled) {
                     emitIfTracked(job);
+                    saveJobsNow();
+                    resolve({ cancelled: true });
                 } else if (code === 0) {
                     job.status = 'completed';
                     job.progress = 100;
                     job.filename = extractFilename(filename);
                     emitIfTracked(job);
+                    saveJobsNow();
+                    resolve({ ok: true });
                 } else {
-                    job.status = 'failed';
-                    job.error = (errData.trim() || `Exit code ${code}`).slice(0, MAX_ERROR_LENGTH);
-                    emitIfTracked(job);
+                    resolve({
+                        ok: false,
+                        error: (errData.trim() || `Exit code ${code}`).slice(0, MAX_ERROR_LENGTH),
+                    });
                 }
-                saveJobsNow();
-                resolve();
             });
 
             proc.on('error', (err) => {
                 job._process = null;
                 clearKillTimer(job);
                 jobCancelFlags.delete(job.id);
-                job.status = 'failed';
-                job.error = String(err.message).slice(0, MAX_ERROR_LENGTH);
-                emitIfTracked(job);
-                saveJobsNow();
-                resolve();
+                resolve({ ok: false, error: String(err.message).slice(0, MAX_ERROR_LENGTH) });
             });
         });
+
+        let result = await runAttempt(makeArgs());
+        if (result.cancelled || result.ok) return;
+
+        if (!job.options.audioOnly && isFormatError(result.error) && job.status === 'downloading' && !jobCancelFlags.has(job.id)) {
+            const fallbackSelector = fallbackFormatSelector(job.options.quality);
+            job.progress = 0;
+            job.error = '';
+            emitIfTracked(job);
+            result = await runAttempt(makeArgs(fallbackSelector), fallbackSelector);
+            if (result.cancelled || result.ok) return;
+        }
+
+        if (jobs.has(job.id) && job.status === 'downloading') {
+            job.status = 'failed';
+            job.error = result.error;
+            emitIfTracked(job);
+            saveJobsNow();
+        }
     } catch (err) {
         // Never let a setup failure escape: it would become an unhandled
         // rejection and leak the queue slot permanently. Guard against ghost
@@ -458,6 +493,10 @@ async function executeJob(job) {
             saveJobsNow();
         }
     }
+}
+
+function isFormatError(message) {
+    return /requested format is not available|couldn'?t find format|no such format/i.test(String(message || ''));
 }
 
 // Restore persisted jobs (if any) and immediately fill the free slots so a

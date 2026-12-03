@@ -36,8 +36,10 @@ jest.unstable_mockModule('../src/paths.js', () => ({
 jest.unstable_mockModule('../src/saved-options.js', () => ({
   savedOptionsToArgs: () => [],
 }));
+let mockEffectiveDefaults = { videoFormat: 'mp4', audioFormat: 'm4a', quality: '1080p' };
 jest.unstable_mockModule('../src/output-defaults.js', () => ({
   getOutputDefaults: () => ({ videoFormat: 'mp4', audioFormat: 'm4a' }),
+  getEffectiveDefaults: () => (mockEffectiveDefaults ? { ...mockEffectiveDefaults } : null),
   defaultContainer: () => 'mp4',
 }));
 
@@ -69,6 +71,7 @@ describe('download-queue concurrency', () => {
     spawned.length = 0;
     mockSpawn.mockClear();
     setConcurrency(10);
+    mockEffectiveDefaults = { videoFormat: 'mp4', audioFormat: 'm4a', quality: '1080p' };
   });
 
   afterEach(async () => {
@@ -98,6 +101,61 @@ describe('download-queue concurrency', () => {
     const [job] = getJobs();
     expect(job.options.format).toBe('mp4');
     expect(job.options.audioFormat).toBe('m4a');
+    expect(job.options.quality).toBe('1080p');
+  });
+
+  it('ignores explicitly undefined batch fields so safe defaults apply', async () => {
+    addJob('https://example.com/batch-undefined', {
+      format: undefined,
+      quality: undefined,
+      audioOnly: undefined,
+      audioFormat: undefined,
+      formatSelector: undefined,
+      outputTemplate: undefined,
+      options: undefined,
+      title: 'Batch',
+    });
+    await flush();
+    const [job] = getJobs();
+    expect(job.options.format).toBe('mp4');
+    expect(job.options.quality).toBe('1080p');
+    expect(job.options.audioOnly).toBe(false);
+    expect(job.options.audioFormat).toBe('m4a');
+    expect(mockSpawn.mock.calls[0][1]).toContain(
+      'bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]',
+    );
+  });
+
+  it('retries once with a quality-aware fallback when the format is unavailable', async () => {
+    addJob('https://example.com/format-retry', { quality: '1080p' });
+    await flush();
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+
+    spawned[0].stderr.emit('data', 'ERROR: [youtube] x: Requested format is not available\n');
+    spawned[0].emit('close', 1);
+    await flush();
+
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+    expect(mockSpawn.mock.calls[1][1]).toContain(
+      'bestvideo*[height<=1080]+bestaudio/best[height<=1080]/bestvideo*+bestaudio/best',
+    );
+
+    finish(spawned[1]);
+    await flush();
+    expect(getJobs()[0].status).toBe('completed');
+  });
+
+  it('does not retry failures unrelated to format selection', async () => {
+    addJob('https://example.com/unavailable', { quality: '1080p' });
+    await flush();
+
+    spawned[0].stderr.emit('data', 'ERROR: [youtube] x: Video unavailable\n');
+    spawned[0].emit('close', 1);
+    await flush();
+
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    expect(getJobs()[0].status).toBe('failed');
+    expect(getJobs()[0].error).toContain('Video unavailable');
   });
 
   it('honours an explicit auto container over the saved default', async () => {
@@ -105,6 +163,17 @@ describe('download-queue concurrency', () => {
     await flush();
     const [job] = getJobs();
     expect(job.options.format).toBeUndefined();
+  });
+
+  it('ignores saved defaults when they are disabled for the area', async () => {
+    mockEffectiveDefaults = null;
+    addJob('https://example.com/no-defaults', { area: 'home' });
+    await flush();
+    const [job] = getJobs();
+    expect(job.options.format).toBeUndefined();
+    expect(job.options.quality).toBe('1080p');
+    expect(job.options.audioFormat).toBe('m4a');
+    expect(job.options.area).toBeUndefined();
   });
 
   it('spawns up to 10 independent yt-dlp processes at the same time', async () => {
@@ -127,6 +196,27 @@ describe('download-queue concurrency', () => {
 
     expect(mockSpawn).toHaveBeenCalledTimes(11);
     expect(getJobs().filter(j => j.status === 'downloading')).toHaveLength(10);
+  });
+
+  it('uses the supplied video title for display instead of the URL', async () => {
+    addJob('https://example.com/titled', { title: 'Actual Video Title' });
+    await flush();
+
+    expect(getJobs()[0].title).toBe('Actual Video Title');
+  });
+
+  it('falls back to the URL only when no title is supplied', async () => {
+    addJob('https://example.com/untitled');
+    await flush();
+
+    expect(getJobs()[0].title).toBe('https://example.com/untitled');
+  });
+
+  it('normalizes scheme-less URLs before queuing', async () => {
+    addJob('music.youtube.com/watch?v=abc');
+    await flush();
+
+    expect(getJobs()[0].url).toBe('https://music.youtube.com/watch?v=abc');
   });
 
   it('persists jobs to disk', async () => {

@@ -22,16 +22,16 @@
  *
  * @typedef {Object} ChannelSubscription
  * @property {string} id - Unique channel ID
- * @property {string} url - Channel URL
- * @property {string} name - Channel name
+ * @property {string} url - Normalized channel URL
+ * @property {string} name - Channel name, editable by the user
  * @property {string} [avatar] - Channel avatar URL
  * @property {number} subscriberCount
  * @property {number} videoCount
- * @property {string} [lastChecked] - ISO date of last check
- * @property {string} [lastVideoDate] - ISO date of newest known video
- * @property {string[]} [scrapeTypes] - Types to scrape (videos, shorts, streams, all)
- * @property {DownloadOptions} [downloadOptions] - Default download options for this channel
- * @property {boolean} [autoDownload] - Auto-download new videos
+ * @property {'pending'|'loading'|'ready'|'failed'} [metadataStatus] - Metadata lookup state
+ * @property {boolean} [nameLocked] - Keeps a user-edited name during metadata refresh
+ * @property {boolean} [avatarLocked] - Keeps a user-edited avatar during metadata refresh
+ * @property {string} [externalId] - yt-dlp channel ID
+ * @property {string} [lastChecked] - ISO date of last metadata refresh
  * @property {number} createdAt
  *
  * @typedef {Object} BinaryInfo

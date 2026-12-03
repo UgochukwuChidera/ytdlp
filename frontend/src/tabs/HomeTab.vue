@@ -9,7 +9,7 @@
     </div>
 
     <section class="panel download-command" aria-label="Download URL">
-      <input type="text" v-model="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" @keyup.enter="fetchMetadata">
+      <input ref="urlInput" type="text" v-model="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" @keyup.enter="fetchMetadata">
       <button class="btn btn-primary" type="button" @click="fetchMetadata" :disabled="fetching">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="margin-right:4px"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         Fetch Metadata
@@ -286,7 +286,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useToast } from '../composables/useToast'
 import BaseSelect from '../components/BaseSelect.vue'
 import BaseTooltip from '../components/BaseTooltip.vue'
@@ -294,7 +294,7 @@ import BaseTooltip from '../components/BaseTooltip.vue'
 const { showToast } = useToast()
 
 const qualityOptions = [
-  { value: 'best', label: 'Best available' },
+  { value: 'best', label: 'Best available (may be 4K)' },
   { value: '2160p', label: '2160p (4K)' },
   { value: '1440p', label: '1440p' },
   { value: '1080p', label: '1080p' },
@@ -323,6 +323,7 @@ const audioFormatOptions = [
   { value: 'wav', label: 'wav' },
 ]
 
+const urlInput = ref(null)
 const url = ref('')
 const results = ref([])
 const fetching = ref(false)
@@ -330,7 +331,7 @@ const fetching = ref(false)
 // Video and audio are peer-level output modes. Each keeps its own settings so
 // switching back and forth preserves what the user chose for that mode.
 const outputMode = ref('video')
-const videoQuality = ref('best')
+const videoQuality = ref('1080p')
 const container = ref('')
 const audioQuality = ref('0')
 const audioFormat = ref('m4a')
@@ -498,18 +499,48 @@ watch(url, () => {
   formatError.value = ''
 })
 
+function focusUrlInput() {
+  if (document.querySelector('[role="dialog"]')) return
+  const active = document.activeElement
+  const editingElsewhere =
+    active &&
+    active !== urlInput.value &&
+    active !== document.body &&
+    (active.tagName === 'INPUT' ||
+      active.tagName === 'TEXTAREA' ||
+      active.tagName === 'SELECT' ||
+      active.isContentEditable)
+  if (editingElsewhere) return
+  urlInput.value?.focus()
+}
+
+function handleWindowFocus() {
+  if (document.visibilityState === 'visible') focusUrlInput()
+}
+
 // Seed the per-download controls from the saved defaults; the user can still
 // override them for an individual job.
 onMounted(async () => {
+  await nextTick()
+  focusUrlInput()
+  window.addEventListener('focus', handleWindowFocus)
+  document.addEventListener('visibilitychange', handleWindowFocus)
   try {
     const res = await fetch('/api/output-defaults')
     if (!res.ok) return
     const defaults = await res.json()
+    if (defaults.applyDefaults === false || defaults.applyDefaultsHome === false) return
     if (defaults.videoFormat) {
       container.value = defaults.videoFormat === 'auto' ? '' : defaults.videoFormat
     }
     if (defaults.audioFormat) audioFormat.value = defaults.audioFormat
+    if (defaults.quality) videoQuality.value = defaults.quality
   } catch {}
+})
+
+onUnmounted(() => {
+  window.removeEventListener('focus', handleWindowFocus)
+  document.removeEventListener('visibilitychange', handleWindowFocus)
 })
 
 async function fetchMetadata() {
@@ -608,8 +639,10 @@ function clearFormatOverride() {
 async function queueVideo(video) {
   const body = {
     url: video.url || video.webpage_url,
+    title: video.title || video.name || undefined,
     outputTemplate: outputTemplate.value.trim() || undefined,
     formatSelector: formatOverride.value || undefined,
+    area: 'home',
   }
   if (formatOverride.value) {
     // The explicit picker selection is the only format choice for this job.

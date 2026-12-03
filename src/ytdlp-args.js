@@ -1,5 +1,7 @@
 import path from 'path';
 
+export const DEFAULT_VIDEO_QUALITY = '1080p';
+
 const QUALITY_MAP = {
     best: { pair: 'bestvideo+bestaudio', single: 'best' },
     '2160p': { pair: 'bestvideo[height<=2160]+bestaudio', single: 'best[height<=2160]' },
@@ -9,6 +11,8 @@ const QUALITY_MAP = {
     '480p': { pair: 'bestvideo[height<=480]+bestaudio', single: 'best[height<=480]' },
     '360p': { pair: 'bestvideo[height<=360]+bestaudio', single: 'best[height<=360]' },
 };
+
+export const QUALITY_CHOICES = Object.keys(QUALITY_MAP);
 
 // Stream extensions that can be merged into each output container. mkv is a
 // merge target only, so its streams keep their native codecs (h264/av1 +
@@ -51,14 +55,26 @@ export const ALLOWED_AUDIO_FORMATS = ['mp3', 'm4a', 'opus', 'flac', 'wav'];
 export const ALLOWED_AUDIO_QUALITIES = ['0', '128K', '192K', '256K', '320K'];
 const DEFAULT_OUTPUT_TEMPLATE = '%(title)s.%(ext)s';
 
-export function isValidVideoUrl(url) {
-    if (typeof url !== 'string' || !url.trim()) return false;
-    try {
-        const parsed = new URL(url.trim());
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-    } catch {
-        return false;
+export function normalizeVideoUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return null;
+    let value = url.trim();
+    if (value.startsWith('-')) return null;
+    if (value.startsWith('//')) {
+        value = `https:${value}`;
+    } else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+        value = `https://${value}`;
     }
+    try {
+        const parsed = new URL(value);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+        return parsed.toString();
+    } catch {
+        return null;
+    }
+}
+
+export function isValidVideoUrl(url) {
+    return normalizeVideoUrl(url) !== null;
 }
 
 // Output templates must not escape the downloads directory.
@@ -149,11 +165,22 @@ export function buildQualityArgs({ format, quality, audioOnly, audioFormat, audi
             args.push('--merge-output-format', container);
         }
     } else {
-        args.push('-f', 'best');
+        args.push('-f', fallbackFormatSelector(DEFAULT_VIDEO_QUALITY));
     }
     args.push('-o', tpl);
     if (!explicitFormat) args.push(...extraArgs);
     return args;
+}
+
+export function fallbackFormatSelector(quality) {
+    const preset = QUALITY_MAP[quality] || QUALITY_MAP[DEFAULT_VIDEO_QUALITY];
+    const selectors = [
+        preset.pair.replace('bestvideo', 'bestvideo*'),
+        preset.single,
+    ];
+    if (!selectors.includes('bestvideo*+bestaudio')) selectors.push('bestvideo*+bestaudio');
+    if (!selectors.includes('best')) selectors.push('best');
+    return selectors.join('/');
 }
 
 // Extract the final output filename from yt-dlp stdout (--print after_move:filename).

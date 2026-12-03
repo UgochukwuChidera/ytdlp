@@ -20,8 +20,8 @@ function setJobs(nextJobs) {
   lastQueueSync.value = Date.now()
 }
 
-async function fetchQueue() {
-  queueLoading.value = true
+async function fetchQueue({ silent = false } = {}) {
+  if (!silent) queueLoading.value = true
   try {
     const res = await fetch('/api/download/queue')
     if (!res.ok) throw new Error(`Server returned ${res.status}`)
@@ -30,7 +30,7 @@ async function fetchQueue() {
   } catch (error) {
     console.error('Queue fetch error:', error)
   } finally {
-    queueLoading.value = false
+    if (!silent) queueLoading.value = false
   }
 }
 

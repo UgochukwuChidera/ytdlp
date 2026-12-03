@@ -1,4 +1,4 @@
-import { buildQualityArgs, createProgressTracker, extractFilename, filterExtraArgs, sanitizeOutputTemplate, isValidVideoUrl } from '../src/ytdlp-args.js';
+import { buildQualityArgs, createProgressTracker, extractFilename, fallbackFormatSelector, filterExtraArgs, sanitizeOutputTemplate, isValidVideoUrl, normalizeVideoUrl } from '../src/ytdlp-args.js';
 
 describe('createProgressTracker', () => {
   it('scales progress across a video + audio file merge without going backwards', () => {
@@ -126,6 +126,12 @@ describe('isValidVideoUrl', () => {
     expect(isValidVideoUrl('not a url')).toBe(false);
     expect(isValidVideoUrl('')).toBe(false);
   });
+
+  it('accepts scheme-less domains', () => {
+    expect(isValidVideoUrl('music.youtube.com/watch?v=abc')).toBe(true);
+    expect(normalizeVideoUrl('music.youtube.com/watch?v=abc'))
+      .toBe('https://music.youtube.com/watch?v=abc');
+  });
 });
 
 describe('buildQualityArgs', () => {
@@ -175,6 +181,17 @@ describe('buildQualityArgs', () => {
       .toBe('bestvideo[height<=2160]+bestaudio/best[height<=2160]');
     expect(selectorOf(buildQualityArgs({ quality: '360p' }, ctx)))
       .toBe('bestvideo[height<=360]+bestaudio/best[height<=360]');
+  });
+
+  it('uses a capped bestvideo chain when no preset is provided', () => {
+    expect(selectorOf(buildQualityArgs({}, ctx)))
+      .toBe('bestvideo*[height<=1080]+bestaudio/best[height<=1080]/bestvideo*+bestaudio/best');
+  });
+
+  it('builds a quality-aware fallback selector', () => {
+    expect(fallbackFormatSelector('720p'))
+      .toBe('bestvideo*[height<=720]+bestaudio/best[height<=720]/bestvideo*+bestaudio/best');
+    expect(fallbackFormatSelector('best')).toBe('bestvideo*+bestaudio/best');
   });
 
   it('leaves audio-only extraction untouched', () => {

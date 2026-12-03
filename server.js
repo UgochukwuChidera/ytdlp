@@ -37,10 +37,12 @@ import {
     getChannel,
     updateChannel,
     scrapeChannelVideos,
+    onChannels,
+    refreshChannelMetadata,
 } from './src/channel-manager.js';
 import { YTDLP_OPTIONS } from './src/ytdlp-options.js';
 import {
-    isValidVideoUrl,
+    normalizeVideoUrl,
     sanitizeOutputTemplate,
     filterExtraArgs,
     buildQualityArgs,
@@ -55,6 +57,7 @@ import {
 import { dumpJson } from './src/ytdlp-runner.js';
 import {
     getOutputDefaults,
+    getEffectiveDefaults,
     setOutputDefaults,
 } from './src/output-defaults.js';
 
@@ -372,8 +375,8 @@ app.get('/api/options', (req, res) => {
 });
 
 app.get('/api/format-list', async (req, res) => {
-    const { url } = req.query;
-    if (!isValidVideoUrl(url)) return res.status(400).json({ error: 'URL is required' });
+    const url = normalizeVideoUrl(req.query.url);
+    if (!url) return res.status(400).json({ error: 'URL is required' });
 
     try {
         const data = await dumpJson(url, ['--no-playlist']);
@@ -386,11 +389,11 @@ app.get('/api/format-list', async (req, res) => {
 });
 
 app.get('/api/metadata', async (req, res) => {
-    const { url } = req.query;
-    if (!isValidVideoUrl(url)) return res.status(400).json({ error: 'URL is required' });
+    const url = normalizeVideoUrl(req.query.url);
+    if (!url) return res.status(400).json({ error: 'URL is required' });
 
     try {
-        const metadata = await dumpJson(url, ['--prefer-free-formats', '--youtube-skip-dash-manifest']);
+        const metadata = await dumpJson(url, ['--no-playlist', '--prefer-free-formats', '--youtube-skip-dash-manifest']);
         res.json(metadata);
     } catch (error) {
         console.error('Metadata fetch error:', error);
@@ -399,8 +402,8 @@ app.get('/api/metadata', async (req, res) => {
 });
 
 app.get('/api/scrape', async (req, res) => {
-    const { url } = req.query;
-    if (!isValidVideoUrl(url)) return res.status(400).json({ error: 'URL is required' });
+    const url = normalizeVideoUrl(req.query.url);
+    if (!url) return res.status(400).json({ error: 'URL is required' });
 
     try {
         const data = await dumpJson(url, ['--flat-playlist']);
@@ -412,8 +415,8 @@ app.get('/api/scrape', async (req, res) => {
 });
 
 app.post('/api/download', (req, res) => {
-    const { url } = req.body;
-    if (!isValidVideoUrl(url)) {
+    const url = normalizeVideoUrl(req.body.url);
+    if (!url) {
         return res.status(400).json({ error: 'A valid http(s) URL is required' });
     }
 
@@ -429,11 +432,12 @@ app.post('/api/download', (req, res) => {
         }
 
         const binDir = getBinDir();
-        const defaults = getOutputDefaults();
+        const effective = getEffectiveDefaults(req.body.area);
         const resolvedFormat = format === undefined
-            ? (defaults.videoFormat === 'auto' ? undefined : defaults.videoFormat)
+            ? (effective && effective.videoFormat !== 'auto' ? effective.videoFormat : undefined)
             : (format === 'auto' ? undefined : format);
-        const resolvedAudioFormat = audioFormat || defaults.audioFormat;
+        const resolvedAudioFormat = audioFormat || (effective ? effective.audioFormat : 'm4a');
+        const resolvedQuality = quality ?? (effective ? effective.quality : undefined);
         const extraArgsFiltered = [
             ...filterExtraArgs(extraArgs),
             ...savedOptionsToArgs(),
@@ -441,7 +445,7 @@ app.post('/api/download', (req, res) => {
         const args = buildQualityArgs(
             {
                 format: resolvedFormat,
-                quality,
+                quality: resolvedQuality,
                 audioOnly,
                 audioFormat: resolvedAudioFormat,
                 audioQuality,
@@ -546,8 +550,8 @@ app.get('/api/download/queue/events', (req, res) => {
 });
 
 app.post('/api/download/queue', (req, res) => {
-    const { url } = req.body;
-    if (!isValidVideoUrl(url)) {
+    const url = normalizeVideoUrl(req.body.url);
+    if (!url) {
         return res.status(400).json({ error: 'A valid http(s) URL is required' });
     }
     if (req.body.outputTemplate && !sanitizeOutputTemplate(req.body.outputTemplate)) {
@@ -565,11 +569,12 @@ app.post('/api/download/queue', (req, res) => {
 });
 
 app.post('/api/download/queue/batch', (req, res) => {
-    const { urls, title } = req.body;
-    if (!urls || !Array.isArray(urls) || urls.length === 0) {
+    const { urls: rawUrls, title } = req.body;
+    if (!rawUrls || !Array.isArray(rawUrls) || rawUrls.length === 0) {
         return res.status(400).json({ error: 'URLs array is required' });
     }
-    if (!urls.every(isValidVideoUrl)) {
+    const urls = rawUrls.map(normalizeVideoUrl);
+    if (!urls.every(Boolean)) {
         return res.status(400).json({ error: 'All URLs must be valid http(s) URLs' });
     }
     if (req.body.outputTemplate && !sanitizeOutputTemplate(req.body.outputTemplate)) {
@@ -661,6 +666,18 @@ app.post('/api/download/queue/start-all', (req, res) => {
     }
 });
 
+app.get('/api/channels/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
+    res.write(`data: ${JSON.stringify({ type: 'init', channels: getSubscriptions() })}\n\n`);
+    const unsub = onChannels((channels) => {
+        try { res.write(`data: ${JSON.stringify({ type: 'update', channels })}\n\n`); } catch {}
+    });
+    req.on('close', () => unsub());
+});
+
 app.get('/api/channels', (req, res) => {
     try {
         const channels = getSubscriptions();
@@ -672,8 +689,8 @@ app.get('/api/channels', (req, res) => {
 });
 
 app.post('/api/channels', async (req, res) => {
-    const { url } = req.body;
-    if (!isValidVideoUrl(url)) {
+    const url = normalizeVideoUrl(req.body.url);
+    if (!url) {
         return res.status(400).json({ error: 'A valid http(s) URL is required' });
     }
 
@@ -726,11 +743,28 @@ app.put('/api/channels/:id', (req, res) => {
     }
 });
 
+app.post('/api/channels/:id/refresh', async (req, res) => {
+    try {
+        const channel = await refreshChannelMetadata(req.params.id);
+        if (!channel) return res.status(404).json({ error: 'Channel not found' });
+        res.json({ channel });
+    } catch (error) {
+        console.error('Refresh channel error:', error);
+        res.status(500).json({ error: 'Failed to refresh channel' });
+    }
+});
+
 app.post('/api/channels/:id/scrape', async (req, res) => {
     try {
-        const types = req.body.types;
-        const results = await scrapeChannelVideos(req.params.id, types);
-        res.json({ results });
+        const { types, offset, limit } = req.body || {};
+        const data = await scrapeChannelVideos(req.params.id, { types, offset, limit });
+        const results = Array.isArray(data) ? data : (data.results || []);
+        res.json({
+            results,
+            hasMore: Array.isArray(data) ? false : Boolean(data.hasMore),
+            nextOffset: Array.isArray(data) ? (offset || 0) + results.length : data.nextOffset,
+            errors: Array.isArray(data) ? [] : (data.errors || []),
+        });
     } catch (error) {
         console.error('Scrape channel error:', error);
         res.status(500).json({ error: error.message || 'Failed to scrape channel' });

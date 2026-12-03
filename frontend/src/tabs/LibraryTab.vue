@@ -76,6 +76,29 @@
         </div>
       </div>
 
+      <div v-if="selectedJobs.length" class="bulk-bar">
+        <span class="bulk-count">{{ selectedJobs.length }} selected</span>
+        <div class="bulk-actions">
+          <button class="btn btn-xs btn-primary" type="button" :disabled="!selectedQueuedJobs.length" @click="startSelectedJobs">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            Start
+          </button>
+          <button class="btn btn-xs btn-warning" type="button" :disabled="!selectedDownloadingJobs.length" @click="pauseSelectedJobs">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            Pause
+          </button>
+          <button class="btn btn-xs btn-primary" type="button" :disabled="!selectedPausedJobs.length" @click="resumeSelectedJobs">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            Resume
+          </button>
+          <button class="btn btn-xs btn-danger" type="button" @click="removeSelectedJobs">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            Remove
+          </button>
+          <button class="btn btn-xs btn-quiet" type="button" @click="clearJobSelection">Clear</button>
+        </div>
+      </div>
+
       <div v-if="loading && jobs.length === 0" class="loading-state">
         <div class="loader"></div>
         <p>Loading queue...</p>
@@ -93,6 +116,16 @@
         <table>
           <thead>
             <tr>
+              <th class="select-col">
+                <input
+                  type="checkbox"
+                  class="row-check"
+                  :checked="allPagedJobsSelected"
+                  :indeterminate.prop="somePagedJobsSelected && !allPagedJobsSelected"
+                  aria-label="Select all jobs on this page"
+                  @change="toggleSelectAllJobs"
+                >
+              </th>
               <th>Title</th>
               <th>Status</th>
               <th>Progress</th>
@@ -100,7 +133,16 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="job in pagedJobs" :key="job.id || job.url">
+            <tr v-for="job in pagedJobs" :key="job.id || job.url" :class="{ 'row-selected': isJobSelected(job) }">
+              <td class="select-col">
+                <input
+                  type="checkbox"
+                  class="row-check"
+                  :checked="isJobSelected(job)"
+                  :aria-label="`Select ${job.title || job.filename || job.url}`"
+                  @change="toggleJobSelection(job)"
+                >
+              </td>
               <td class="px-6 py-4 whitespace-nowrap text-sm font-medium max-w-xs truncate" :title="job.title || job.filename || job.url">
                 {{ job.title || job.filename || job.url }}
               </td>
@@ -205,10 +247,38 @@
           @change="value => { filesPerPage = Number(value); filePage = 1 }"
         />
       </div>
+      <div v-if="selectedFiles.length" class="bulk-bar">
+        <span class="bulk-count">{{ selectedFiles.length }} selected</span>
+        <div class="bulk-actions">
+          <button class="btn btn-xs btn-quiet" type="button" @click="openSelectedFiles">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            Open
+          </button>
+          <button class="btn btn-xs btn-quiet" type="button" @click="saveSelectedFiles">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Save to device
+          </button>
+          <button class="btn btn-xs btn-danger" type="button" @click="deleteSelectedFiles">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            Delete
+          </button>
+          <button class="btn btn-xs btn-quiet" type="button" @click="clearFileSelection">Clear</button>
+        </div>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
+              <th class="select-col">
+                <input
+                  type="checkbox"
+                  class="row-check"
+                  :checked="allPagedFilesSelected"
+                  :indeterminate.prop="somePagedFilesSelected && !allPagedFilesSelected"
+                  aria-label="Select all files on this page"
+                  @change="toggleSelectAllFiles"
+                >
+              </th>
               <th>Filename</th>
               <th>Size</th>
               <th>Date</th>
@@ -216,14 +286,23 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="file in pagedFiles" :key="file.name">
+            <tr v-for="file in pagedFiles" :key="file.name" :class="{ 'row-selected': isFileSelected(file) }">
+              <td class="select-col">
+                <input
+                  type="checkbox"
+                  class="row-check"
+                  :checked="isFileSelected(file)"
+                  :aria-label="`Select ${file.name}`"
+                  @change="toggleFileSelection(file)"
+                >
+              </td>
               <td>{{ file.name }}</td>
               <td>{{ formatSize(file.size) }}</td>
               <td>{{ formatDate(file.created) }}</td>
               <td style="text-align:right">
                 <div class="dropdown-container" @click.stop>
-                  <button class="dropdown-trigger" type="button" @click="toggleDropdown(file.name)" title="More actions">...</button>
-                  <div class="dropdown-menu" :class="{ open: openDropdown === file.name }">
+                  <button class="dropdown-trigger" type="button" @click="toggleDropdown(file.name, $event)" title="More actions">...</button>
+                  <div class="dropdown-menu" :class="{ open: openDropdown === file.name }" :style="openDropdown === file.name ? menuStyle : undefined">
                     <button class="dropdown-item" type="button" @click="openFile(file.name)">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                       Open
@@ -271,12 +350,14 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useDialog } from '../composables/useDialog'
 import { useLibrary } from '../composables/useLibrary'
+import { useFloatingMenu } from '../composables/useFloatingMenu'
 import BaseSelect from '../components/BaseSelect.vue'
 
 const { confirmDialog } = useDialog()
+const { menuStyle, positionMenu, resetMenu } = useFloatingMenu()
 const {
   jobs,
   files,
@@ -286,6 +367,7 @@ const {
   start,
   stop,
   refreshAll,
+  fetchQueue,
   fetchFiles,
   patchFiles,
 } = useLibrary()
@@ -334,6 +416,47 @@ watch(jobPageCount, (count) => {
   if (jobPage.value > count) jobPage.value = count
 })
 
+// ── Job multi-select ──
+function jobKey(job) {
+  return job.id || job._id || job.url
+}
+
+const selectedJobIds = ref(new Set())
+const selectedJobs = computed(() => jobs.value.filter(j => selectedJobIds.value.has(jobKey(j))))
+const selectedQueuedJobs = computed(() => selectedJobs.value.filter(j => (j.status || 'queued') === 'queued'))
+const selectedDownloadingJobs = computed(() => selectedJobs.value.filter(j => j.status === 'downloading'))
+const selectedPausedJobs = computed(() => selectedJobs.value.filter(j => j.status === 'paused'))
+const allPagedJobsSelected = computed(() =>
+  pagedJobs.value.length > 0 && pagedJobs.value.every(j => selectedJobIds.value.has(jobKey(j)))
+)
+const somePagedJobsSelected = computed(() => pagedJobs.value.some(j => selectedJobIds.value.has(jobKey(j))))
+
+function isJobSelected(job) {
+  return selectedJobIds.value.has(jobKey(job))
+}
+
+function toggleJobSelection(job) {
+  const next = new Set(selectedJobIds.value)
+  const key = jobKey(job)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  selectedJobIds.value = next
+}
+
+function toggleSelectAllJobs() {
+  const next = new Set(selectedJobIds.value)
+  if (allPagedJobsSelected.value) {
+    pagedJobs.value.forEach(j => next.delete(jobKey(j)))
+  } else {
+    pagedJobs.value.forEach(j => next.add(jobKey(j)))
+  }
+  selectedJobIds.value = next
+}
+
+function clearJobSelection() {
+  selectedJobIds.value = new Set()
+}
+
 // Progress helpers
 function progressWidth(job) {
   if (!job || job.status === 'completed') return 100
@@ -363,6 +486,7 @@ async function startAllJobs() {
   try {
     const res = await fetch(apiBase + '/api/download/queue/start-all', { method: 'POST' })
     if (!res.ok) throw new Error('Failed to start jobs')
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Start all error:', e)
   }
@@ -379,6 +503,7 @@ async function cancelAllJobs() {
   try {
     const res = await fetch(apiBase + '/api/download/queue/cancel-all', { method: 'POST' })
     if (!res.ok) throw new Error('Failed to cancel jobs')
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Cancel all error:', e)
   }
@@ -392,6 +517,8 @@ async function clearCompleted() {
       body: JSON.stringify({ status: 'completed' }),
     })
     if (!res.ok) throw new Error('Failed to clear completed')
+    jobs.value = jobs.value.filter(j => j.status !== 'completed')
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Clear completed error:', e)
   }
@@ -405,6 +532,8 @@ async function clearFailed() {
       body: JSON.stringify({ status: 'failed' }),
     })
     if (!res.ok) throw new Error('Failed to clear failed')
+    jobs.value = jobs.value.filter(j => j.status !== 'failed')
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Clear failed error:', e)
   }
@@ -425,6 +554,8 @@ async function clearAll() {
       body: JSON.stringify({ status: 'all' }),
     })
     if (!res.ok) throw new Error('Failed to clear queue')
+    jobs.value = []
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Clear all error:', e)
   }
@@ -439,6 +570,7 @@ async function pauseJob(job) {
   try {
     const res = await fetch(apiBase + `/api/download/queue/cancel/${encodeURIComponent(id)}`, { method: 'POST' })
     if (!res.ok) throw new Error('Failed to pause job')
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Pause job error:', e)
   }
@@ -450,6 +582,7 @@ async function resumeJob(job) {
   try {
     const res = await fetch(apiBase + `/api/download/queue/resume/${encodeURIComponent(id)}`, { method: 'POST' })
     if (!res.ok) throw new Error('Failed to resume job')
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Resume job error:', e)
   }
@@ -470,6 +603,7 @@ async function removeJob(job) {
     if (!res.ok) throw new Error('Failed to remove job')
     // Remove from local state immediately
     jobs.value = jobs.value.filter(j => (j.id || j._id) !== id)
+    await fetchQueue({ silent: true })
   } catch (e) {
     console.error('Remove job error:', e)
   }
@@ -488,6 +622,61 @@ async function copyError(job) {
     document.execCommand('copy')
     document.body.removeChild(ta)
   }
+}
+
+// --- Bulk job actions (operate on the current selection) ---
+async function startSelectedJobs() {
+  if (!selectedQueuedJobs.value.length) return
+  try {
+    const res = await fetch(apiBase + '/api/download/queue/start-all', { method: 'POST' })
+    if (!res.ok) throw new Error('Failed to start jobs')
+    await fetchQueue({ silent: true })
+  } catch (e) {
+    console.error('Start selected error:', e)
+  }
+  clearJobSelection()
+}
+
+async function pauseSelectedJobs() {
+  const targets = selectedDownloadingJobs.value
+  if (!targets.length) return
+  await Promise.allSettled(targets.map(job => {
+    const id = job.id || job._id
+    return fetch(apiBase + `/api/download/queue/cancel/${encodeURIComponent(id)}`, { method: 'POST' })
+  }))
+  await fetchQueue({ silent: true })
+  clearJobSelection()
+}
+
+async function resumeSelectedJobs() {
+  const targets = selectedPausedJobs.value
+  if (!targets.length) return
+  await Promise.allSettled(targets.map(job => {
+    const id = job.id || job._id
+    return fetch(apiBase + `/api/download/queue/resume/${encodeURIComponent(id)}`, { method: 'POST' })
+  }))
+  await fetchQueue({ silent: true })
+  clearJobSelection()
+}
+
+async function removeSelectedJobs() {
+  const targets = selectedJobs.value
+  if (!targets.length) return
+  const ok = await confirmDialog({
+    title: `Remove ${targets.length} job${targets.length === 1 ? '' : 's'}?`,
+    message: 'Remove the selected jobs from the queue? This cannot be undone.',
+    confirmLabel: 'Remove',
+    danger: true,
+  })
+  if (!ok) return
+  const ids = new Set(targets.map(jobKey))
+  await Promise.allSettled(targets.map(job => {
+    const id = job.id || job._id
+    return fetch(apiBase + `/api/download/queue/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  }))
+  jobs.value = jobs.value.filter(j => !ids.has(jobKey(j)))
+  await fetchQueue({ silent: true })
+  clearJobSelection()
 }
 
 // ══════════════ FILES (Ready) ══════════════
@@ -516,11 +705,50 @@ const fileRange = computed(() => {
   return { start, end: Math.min(start + filesPerPage.value - 1, filteredFiles.value.length) }
 })
 
-watch(search, () => { filePage.value = 1 })
+watch(search, () => { filePage.value = 1; clearFileSelection() })
 watch(filesPerPage, () => { filePage.value = 1 })
 watch(filePageCount, (count) => {
   if (filePage.value > count) filePage.value = count
 })
+watch(activeFilter, () => clearJobSelection())
+watch(view, () => {
+  closeDropdown()
+  clearJobSelection()
+  clearFileSelection()
+})
+
+// ── File multi-select ──
+const selectedFileNames = ref(new Set())
+const selectedFiles = computed(() => files.value.filter(f => selectedFileNames.value.has(f.name)))
+const allPagedFilesSelected = computed(() =>
+  pagedFiles.value.length > 0 && pagedFiles.value.every(f => selectedFileNames.value.has(f.name))
+)
+const somePagedFilesSelected = computed(() => pagedFiles.value.some(f => selectedFileNames.value.has(f.name)))
+
+function isFileSelected(file) {
+  return selectedFileNames.value.has(file.name)
+}
+
+function toggleFileSelection(file) {
+  const next = new Set(selectedFileNames.value)
+  if (next.has(file.name)) next.delete(file.name)
+  else next.add(file.name)
+  selectedFileNames.value = next
+}
+
+function toggleSelectAllFiles() {
+  const next = new Set(selectedFileNames.value)
+  if (allPagedFilesSelected.value) {
+    pagedFiles.value.forEach(f => next.delete(f.name))
+  } else {
+    pagedFiles.value.forEach(f => next.add(f.name))
+  }
+  selectedFileNames.value = next
+}
+
+function clearFileSelection() {
+  selectedFileNames.value = new Set()
+}
 
 function formatSize(bytes) {
   if (!bytes || bytes === 0) return '0 B'
@@ -536,8 +764,23 @@ function formatDate(dateStr) {
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-function toggleDropdown(name) {
-  openDropdown.value = openDropdown.value === name ? null : name
+async function toggleDropdown(name, event) {
+  if (openDropdown.value === name) {
+    openDropdown.value = null
+    resetMenu()
+    return
+  }
+  const trigger = event.currentTarget
+  openDropdown.value = name
+  await nextTick()
+  positionMenu(trigger)
+}
+
+function closeDropdown() {
+  if (openDropdown.value !== null) {
+    openDropdown.value = null
+    resetMenu()
+  }
 }
 
 function openFile(name) {
@@ -546,7 +789,7 @@ function openFile(name) {
       if (!res.ok) throw new Error('Failed to open file')
     })
     .catch(e => console.error('Open file error:', e))
-  openDropdown.value = null
+  closeDropdown()
 }
 
 async function openDownloadsFolder() {
@@ -576,12 +819,52 @@ async function deleteFile(name) {
   } catch (e) {
     console.error('Delete error:', e)
   }
-  openDropdown.value = null
+  const next = new Set(selectedFileNames.value)
+  next.delete(name)
+  selectedFileNames.value = next
+  closeDropdown()
+}
+
+// --- Bulk file actions (operate on the current selection) ---
+function openSelectedFiles() {
+  selectedFiles.value.forEach(file => openFile(file.name))
+  clearFileSelection()
+}
+
+function saveSelectedFiles() {
+  selectedFiles.value.forEach(file => {
+    const link = document.createElement('a')
+    link.href = `/api/files/${encodeURIComponent(file.name)}`
+    link.download = file.name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  })
+  clearFileSelection()
+}
+
+async function deleteSelectedFiles() {
+  const targets = selectedFiles.value
+  if (!targets.length) return
+  const ok = await confirmDialog({
+    title: `Delete ${targets.length} file${targets.length === 1 ? '' : 's'}?`,
+    message: 'Delete the selected files? This cannot be undone.',
+    confirmLabel: 'Delete',
+    danger: true,
+  })
+  if (!ok) return
+  const names = new Set(targets.map(f => f.name))
+  await Promise.allSettled(targets.map(file =>
+    fetch(`/api/files/${encodeURIComponent(file.name)}`, { method: 'DELETE' })
+  ))
+  patchFiles(current => current.filter(f => !names.has(f.name)))
+  clearFileSelection()
+  closeDropdown()
 }
 
 function handleClickOutside(e) {
   if (!e.target.closest('.dropdown-container')) {
-    openDropdown.value = null
+    closeDropdown()
   }
 }
 
@@ -593,11 +876,17 @@ function handleVisibilityChange() {
   if (document.visibilityState === 'visible') refreshAll()
 }
 
+function handleViewportChange() {
+  closeDropdown()
+}
+
 // ══════════════ Lifecycle ══════════════
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
   window.addEventListener('focus', handleFocus)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener('scroll', handleViewportChange, true)
+  window.addEventListener('resize', handleViewportChange)
   // Cache paints instantly; start() revalidates queue and files in the
   // background and keeps the file list in sync while downloads finish.
   start()
@@ -607,6 +896,8 @@ onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('focus', handleFocus)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener('scroll', handleViewportChange, true)
+  window.removeEventListener('resize', handleViewportChange)
   stop()
 })
 </script>
@@ -812,6 +1103,55 @@ onUnmounted(() => {
 /* ── Queue controls row ── */
 .queue-controls .btn svg {
   flex-shrink: 0;
+}
+
+/* ── Multi-select ── */
+.select-col {
+  width: 44px;
+  padding-right: 4px;
+  text-align: center;
+}
+.row-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--brand);
+  cursor: pointer;
+  vertical-align: middle;
+}
+tbody tr.row-selected td {
+  background: color-mix(in srgb, var(--brand-soft), transparent 35%);
+}
+tbody tr.row-selected:hover td {
+  background: color-mix(in srgb, var(--brand-soft), transparent 20%);
+}
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--brand), transparent 55%);
+  border-radius: var(--radius);
+  background: var(--brand-soft);
+}
+.bulk-count {
+  font-size: 12px;
+  font-weight: 780;
+  color: var(--brand);
+  white-space: nowrap;
+}
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.bulk-actions .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* ── Loading state ── */
