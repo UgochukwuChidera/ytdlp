@@ -128,7 +128,7 @@
         <h2>Results</h2>
       </div>
 
-      <div v-if="singleResult && singleResult.title" class="single-result">
+      <div v-if="singleResult && singleResult.title" class="single-result" v-spotlight>
         <div class="single-thumb">
           <img v-if="singleResult.thumbnail" :src="singleResult.thumbnail" :alt="singleResult.title">
         </div>
@@ -149,7 +149,9 @@
         <div
           v-for="(video, idx) in results"
           :key="video.id || video.url || idx"
-          class="video-card spotlight-card"
+          class="video-card stagger-item"
+          v-spotlight
+          :style="{ '--stagger': Math.min(idx, 10) }"
         >
           <div class="video-card-thumb">
             <img v-if="video.thumbnail" :src="video.thumbnail" :alt="video.title" loading="lazy">
@@ -175,6 +177,9 @@
       <div class="loading-state">
         <div class="loader"></div>
         <p>Fetching metadata...</p>
+        <div class="loading-skeleton" aria-hidden="true">
+          <span v-for="n in 3" :key="`fetch-skel-${n}`" class="skeleton" :style="{ width: `${88 - n * 12}%` }"></span>
+        </div>
       </div>
     </section>
 

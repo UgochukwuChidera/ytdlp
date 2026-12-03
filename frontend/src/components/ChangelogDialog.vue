@@ -179,10 +179,19 @@ onUnmounted(() => {
 }
 .changelog-fade-enter-active,
 .changelog-fade-leave-active {
-  transition: opacity 0.18s ease;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.changelog-fade-enter-active .changelog-card,
+.changelog-fade-leave-active .changelog-card {
+  transition: transform var(--dur-2) var(--ease-spring), opacity var(--dur-2) var(--ease-out);
 }
 .changelog-fade-enter-from,
 .changelog-fade-leave-to {
+  opacity: 0;
+}
+.changelog-fade-enter-from .changelog-card,
+.changelog-fade-leave-to .changelog-card {
+  transform: scale(.95) translateY(8px);
   opacity: 0;
 }
 </style>

@@ -35,7 +35,7 @@
     </div>
 
     <!-- ============ ACTIVE (queue) ============ -->
-    <section v-show="view === 'active'" class="panel panel-pad">
+    <section v-if="view === 'active'" class="panel panel-pad">
       <div class="section-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M8 7h11M8 12h11M8 17h11M4 7h.01M4 12h.01M4 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <h2 style="margin:0">Jobs</h2>
@@ -76,7 +76,8 @@
         </div>
       </div>
 
-      <div v-if="selectedJobs.length" class="bulk-bar">
+      <Transition name="bulk">
+        <div v-if="selectedJobs.length" class="bulk-bar">
         <span class="bulk-count">{{ selectedJobs.length }} selected</span>
         <div class="bulk-actions">
           <button class="btn btn-xs btn-primary" type="button" :disabled="!selectedQueuedJobs.length" @click="startSelectedJobs">
@@ -97,11 +98,15 @@
           </button>
           <button class="btn btn-xs btn-quiet" type="button" @click="clearJobSelection">Clear</button>
         </div>
-      </div>
+        </div>
+      </Transition>
 
       <div v-if="loading && jobs.length === 0" class="loading-state">
         <div class="loader"></div>
         <p>Loading queue...</p>
+        <div class="loading-skeleton" aria-hidden="true">
+          <span v-for="n in 4" :key="`job-skel-${n}`" class="skeleton" :style="{ width: `${90 - n * 9}%` }"></span>
+        </div>
       </div>
 
       <div v-else-if="filteredJobs.length === 0" class="empty-state">
@@ -133,7 +138,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="job in pagedJobs" :key="job.id || job.url" :class="{ 'row-selected': isJobSelected(job) }">
+            <tr v-for="(job, idx) in pagedJobs" :key="job.id || job.url" class="stagger-fade" :style="{ '--stagger': idx }" :class="{ 'row-selected': isJobSelected(job) }">
               <td class="select-col">
                 <input
                   type="checkbox"
@@ -222,7 +227,7 @@
     </section>
 
     <!-- ============ READY (files on disk) ============ -->
-    <section v-show="view === 'ready'" class="panel panel-pad">
+    <section v-else class="panel panel-pad">
       <div class="section-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
           <path d="M3 7h7l2 2h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
@@ -247,7 +252,8 @@
           @change="value => { filesPerPage = Number(value); filePage = 1 }"
         />
       </div>
-      <div v-if="selectedFiles.length" class="bulk-bar">
+      <Transition name="bulk">
+        <div v-if="selectedFiles.length" class="bulk-bar">
         <span class="bulk-count">{{ selectedFiles.length }} selected</span>
         <div class="bulk-actions">
           <button class="btn btn-xs btn-quiet" type="button" @click="openSelectedFiles">
@@ -264,7 +270,8 @@
           </button>
           <button class="btn btn-xs btn-quiet" type="button" @click="clearFileSelection">Clear</button>
         </div>
-      </div>
+        </div>
+      </Transition>
       <div class="table-wrap">
         <table>
           <thead>
@@ -286,7 +293,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="file in pagedFiles" :key="file.name" :class="{ 'row-selected': isFileSelected(file) }">
+            <tr v-for="(file, idx) in pagedFiles" :key="file.name" class="stagger-fade" :style="{ '--stagger': idx }" :class="{ 'row-selected': isFileSelected(file) }">
               <td class="select-col">
                 <input
                   type="checkbox"
@@ -337,6 +344,9 @@
       <div v-else-if="filesLoading && filteredFiles.length === 0" class="loading-state">
         <div class="loader"></div>
         <p>Loading files...</p>
+        <div class="loading-skeleton" aria-hidden="true">
+          <span v-for="n in 4" :key="`file-skel-${n}`" class="skeleton" :style="{ width: `${90 - n * 9}%` }"></span>
+        </div>
       </div>
       <div v-else-if="filteredFiles.length === 0" class="empty-state">
         <div class="empty-icon">
@@ -1038,10 +1048,21 @@ onUnmounted(() => {
   overflow: hidden;
 }
 .progress-fill {
+  position: relative;
+  overflow: hidden;
   height: 100%;
   border-radius: 999px;
-  transition: width 0.4s ease;
+  transition: width 0.4s var(--ease-out);
   background: linear-gradient(90deg, var(--brand), var(--brand-2));
+}
+.progress-fill.fill-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.45) 50%, transparent 80%);
+  background-size: 200% 100%;
+  animation: motion-shimmer 1.6s linear infinite;
+  mix-blend-mode: overlay;
 }
 .progress-fill.fill-completed {
   background: linear-gradient(90deg, var(--green), #34d399);
@@ -1118,6 +1139,16 @@ onUnmounted(() => {
   accent-color: var(--brand);
   cursor: pointer;
   vertical-align: middle;
+  transition: transform var(--dur-1) var(--ease-spring);
+}
+.row-check:active {
+  transform: scale(.86);
+}
+.row-check:checked {
+  animation: motion-check-pop 240ms var(--ease-spring);
+}
+tbody td {
+  transition: background-color var(--dur-1) var(--ease-out);
 }
 tbody tr.row-selected td {
   background: color-mix(in srgb, var(--brand-soft), transparent 35%);
@@ -1135,6 +1166,15 @@ tbody tr.row-selected:hover td {
   border: 1px solid color-mix(in srgb, var(--brand), transparent 55%);
   border-radius: var(--radius);
   background: var(--brand-soft);
+}
+.bulk-enter-active,
+.bulk-leave-active {
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
+}
+.bulk-enter-from,
+.bulk-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
 }
 .bulk-count {
   font-size: 12px;

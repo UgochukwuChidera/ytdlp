@@ -45,6 +45,9 @@
       <div v-if="channelsLoading && channels.length === 0" class="loading-state">
         <div class="loader"></div>
         <p>Loading channels...</p>
+        <div class="loading-skeleton" aria-hidden="true">
+          <span v-for="n in 4" :key="`channel-skel-${n}`" class="skeleton" :style="{ width: `${90 - n * 9}%` }"></span>
+        </div>
       </div>
 
       <div v-else-if="filteredChannels.length === 0" class="empty-state">
@@ -57,9 +60,11 @@
 
       <div v-else class="channels-grid">
         <div
-          v-for="ch in filteredChannels"
+          v-for="(ch, idx) in filteredChannels"
           :key="ch.id"
-          class="channel-card"
+          class="channel-card stagger-item"
+          v-spotlight
+          :style="{ '--stagger': Math.min(idx, 10) }"
           :class="{ pending: ch.pending, selected: selectedChannelId === ch.id, 'menu-open': openDropdown === ch.id }"
         >
           <div class="channel-avatar">
@@ -156,6 +161,9 @@
       <div v-if="currentState.loading && currentVideos.length === 0" class="loading-state">
         <div class="loader"></div>
         <p>Loading videos...</p>
+        <div class="loading-skeleton" aria-hidden="true">
+          <span v-for="n in 4" :key="`video-skel-${n}`" class="skeleton" :style="{ width: `${90 - n * 9}%` }"></span>
+        </div>
       </div>
 
       <div v-else-if="currentVideos.length === 0" class="empty-state" style="min-height:120px">
@@ -168,7 +176,9 @@
           <div
             v-for="(video, idx) in currentVideos"
             :key="video.id || video.url || idx"
-            class="video-card"
+            class="video-card stagger-item"
+            v-spotlight
+            :style="{ '--stagger': Math.min(idx, 10) }"
             :class="{ selected: isSelected(video) }"
             @click="toggleSelect(video)"
           >

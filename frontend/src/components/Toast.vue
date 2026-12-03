@@ -1,5 +1,5 @@
 <template>
-  <div class="toast-container">
+  <TransitionGroup name="toast" tag="div" class="toast-container">
     <div
       v-for="toast in toasts"
       :key="toast.id"
@@ -9,7 +9,7 @@
       <span>{{ toast.message }}</span>
       <button class="toast-close" @click="removeToast(toast.id)">&times;</button>
     </div>
-  </div>
+  </TransitionGroup>
 </template>
 
 <script setup>
@@ -33,13 +33,12 @@ const { toasts, removeToast } = useToast()
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
   font-size: 13px;
   font-weight: 600;
-  animation: toastIn 0.3s ease;
 }
 .toast.info { border-left: 3px solid var(--brand); }
 .toast.success { border-left: 3px solid var(--green); }
@@ -52,9 +51,26 @@ const { toasts, removeToast } = useToast()
   cursor: pointer;
   font-size: 18px;
   padding: 0 4px;
+  transition: color var(--dur-1) ease, transform var(--dur-1) ease;
 }
-@keyframes toastIn {
-  from { transform: translateX(100%); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
+.toast-close:hover {
+  color: var(--text);
+  transform: scale(1.12);
+}
+.toast-enter-active {
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-spring);
+}
+.toast-leave-active {
+  transition: opacity var(--dur-1) ease-in, transform var(--dur-1) ease-in;
+  position: absolute;
+  right: 0;
+}
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateX(28px) scale(.96);
+}
+.toast-move {
+  transition: transform var(--dur-2) var(--ease-out);
 }
 </style>

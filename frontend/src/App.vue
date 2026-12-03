@@ -87,7 +87,11 @@
         <strong>YT-DLP</strong>
       </div>
 
-      <router-view />
+      <router-view v-slot="{ Component }">
+        <Transition name="page" mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </router-view>
 
       <footer>
         <span>YT-DLP Web Interface · v{{ appVersion }}</span>
@@ -229,6 +233,7 @@ watch(isDark, (val) => {
   background: color-mix(in srgb, var(--bg), var(--surface) 30%);
   border-right: 1px solid var(--line);
   box-shadow: 2px 0 0 rgba(255, 255, 255, 0.22);
+  transition: width var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
 }
 html.dark .sidebar {
   background: color-mix(in srgb, var(--surface), var(--bg) 28%);
@@ -322,10 +327,31 @@ html.dark .sidebar {
   font-weight: 650;
   cursor: pointer;
   text-decoration: none;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
   white-space: nowrap;
   width: 100%;
   text-align: left;
+}
+
+.tab-btn::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 3px;
+  height: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: translateY(-50%);
+  transition: height var(--dur-2) var(--ease-spring);
+}
+
+.tab-btn.tab-active::before {
+  height: 18px;
+}
+
+.tab-btn:active {
+  transform: scale(.985);
 }
 
 .tab-btn:hover {
@@ -351,6 +377,10 @@ html.dark .sidebar {
   color: var(--brand);
   background: var(--brand-soft);
   border-radius: 8px;
+  transition: transform var(--dur-2) var(--ease-spring), background var(--dur-1) var(--ease-out);
+}
+.tab-btn.tab-active .tab-icon {
+  transform: scale(1.06);
 }
 
 .tab-label {
@@ -474,15 +504,18 @@ html.dark .sidebar {
 
 /* ===== SIDEBAR OVERLAY (mobile) ===== */
 .sidebar-overlay {
-  display: none;
   position: fixed;
   inset: 0;
   z-index: 55;
   background: rgba(0,0,0,0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease-out);
 }
 
 .sidebar-overlay.open {
-  display: block;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* ===== MAIN CONTENT ===== */

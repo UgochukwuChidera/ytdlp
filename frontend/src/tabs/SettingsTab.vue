@@ -25,7 +25,7 @@
       </div>
 
       <div class="binary-table">
-        <div v-for="b in binaries" :key="b.name" class="binary-row">
+        <div v-for="(b, idx) in binaries" :key="b.name" class="binary-row stagger-item" :style="{ '--stagger': Math.min(idx, 10) }">
           <div class="binary-info">
             <strong class="binary-name">{{ b.label }}</strong>
             <span v-if="b.installed" class="binary-version">{{ b.installed }}</span>
@@ -161,7 +161,7 @@
       </div>
 
       <div v-else>
-        <div v-for="(cat, catIdx) in categories" :key="cat.key" class="category-section">
+        <div v-for="(cat, catIdx) in categories" :key="cat.key" class="category-section stagger-item" :style="{ '--stagger': Math.min(catIdx, 10) }">
           <button
             :id="'category-btn-' + cat.key"
             type="button"

@@ -171,11 +171,11 @@ onUnmounted(() => {
 
 .dialog-fade-enter-active,
 .dialog-fade-leave-active {
-  transition: opacity 0.18s ease;
+  transition: opacity var(--dur-2) var(--ease-out);
 }
 .dialog-fade-enter-active .dialog-card,
 .dialog-fade-leave-active .dialog-card {
-  transition: transform 0.18s ease, opacity 0.18s ease;
+  transition: transform var(--dur-2) var(--ease-spring), opacity var(--dur-2) var(--ease-out);
 }
 .dialog-fade-enter-from,
 .dialog-fade-leave-to {
@@ -183,7 +183,7 @@ onUnmounted(() => {
 }
 .dialog-fade-enter-from .dialog-card,
 .dialog-fade-leave-to .dialog-card {
-  transform: scale(0.96);
+  transform: scale(.94) translateY(6px);
   opacity: 0;
 }
 </style>

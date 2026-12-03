@@ -547,6 +547,12 @@ tbody tr:hover td { background: color-mix(in srgb, var(--brand-soft), transparen
 .dropdown-menu.open {
   pointer-events: auto;
   display: block;
+  animation: menu-in var(--dur-1) var(--ease-out);
+  transform-origin: top right;
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .dropdown-item {
   width: 100%;
