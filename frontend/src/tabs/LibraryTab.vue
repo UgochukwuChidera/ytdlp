@@ -191,6 +191,7 @@
                   <span class="progress-text">
                     <span class="progress-pct">{{ progressText(job) }}</span>
                     <span v-if="progressSizeText(job)" class="progress-size">{{ progressSizeText(job) }}</span>
+                    <span v-if="progressSpeedText(job)" class="progress-speed">{{ progressSpeedText(job) }}</span>
                   </span>
                 </div>
               </td>
@@ -641,12 +642,17 @@ function formatDuration(seconds) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
 }
 
-function progressTitle(job) {
+function progressSpeedText(job) {
   if (!job || job.status !== 'downloading') return ''
-  const parts = []
-  if (Number(job.speed) > 0) parts.push(`${formatSize(job.speed)}/s`)
+  const speed = Number(job.speed) || 0
+  if (speed <= 0) return ''
+  const parts = [`${formatSize(speed)}/s`]
   if (Number.isFinite(job.eta) && job.eta >= 0) parts.push(`ETA ${formatDuration(job.eta)}`)
   return parts.join(' · ')
+}
+
+function progressTitle(job) {
+  return progressSpeedText(job)
 }
 
 // API calls
@@ -989,7 +995,7 @@ function clearFileSelection() {
 function formatSize(bytes) {
   if (!bytes || bytes === 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(Math.abs(bytes)) / Math.log(1024))
+  const i = Math.max(0, Math.floor(Math.log(Math.abs(bytes)) / Math.log(1024)))
   const size = (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0)
   return `${size} ${units[i]}`
 }
@@ -1313,6 +1319,12 @@ onUnmounted(() => {
   font-size: 10.5px;
   color: var(--muted);
   opacity: .75;
+  white-space: nowrap;
+}
+.progress-speed {
+  font-size: 10.5px;
+  color: var(--brand);
+  opacity: .9;
   white-space: nowrap;
 }
 
