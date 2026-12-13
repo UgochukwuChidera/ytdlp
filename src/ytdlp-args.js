@@ -55,6 +55,45 @@ export const ALLOWED_AUDIO_FORMATS = ['mp3', 'm4a', 'opus', 'flac', 'wav'];
 export const ALLOWED_AUDIO_QUALITIES = ['0', '128K', '192K', '256K', '320K'];
 const DEFAULT_OUTPUT_TEMPLATE = '%(title)s.%(ext)s';
 
+// Machine-readable markers so progress can be parsed without scraping the
+// human-readable bar. `--progress-template` reports exact byte counts for the
+// current file; the `before_dl` print reports the planned size of the whole
+// job (the sum of both streams when yt-dlp is going to merge).
+export const PROGRESS_MARKER = '__YTDLP_PROGRESS__';
+export const TOTAL_MARKER = '__YTDLP_TOTAL__';
+export const PROGRESS_TEMPLATE =
+    `download:${PROGRESS_MARKER}|%(progress.downloaded_bytes)s|%(progress.total_bytes)s` +
+    `|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s` +
+    `|%(progress.fragment_index)s|%(progress.fragment_count)s|%(progress.status)s`;
+export const TOTAL_TEMPLATE =
+    `before_dl:${TOTAL_MARKER}|%(filesize)s|%(filesize_approx)s` +
+    `|%(requested_formats.0.filesize)s|%(requested_formats.0.filesize_approx)s` +
+    `|%(requested_formats.1.filesize)s|%(requested_formats.1.filesize_approx)s`;
+
+const SIZE_UNITS = {
+    B: 1,
+    KB: 1024,
+    KIB: 1024,
+    MB: 1024 ** 2,
+    MIB: 1024 ** 2,
+    GB: 1024 ** 3,
+    GIB: 1024 ** 3,
+    TB: 1024 ** 4,
+    TIB: 1024 ** 4,
+};
+
+function parseSize(value, unit) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n * (SIZE_UNITS[String(unit || 'B').toUpperCase()] || 1));
+}
+
+function parseCount(value) {
+    if (value == null || value === '' || value === 'NA') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
 export function normalizeVideoUrl(url) {
     if (typeof url !== 'string' || !url.trim()) return null;
     let value = url.trim();
@@ -184,10 +223,14 @@ export function fallbackFormatSelector(quality) {
 }
 
 // Extract the final output filename from yt-dlp stdout (--print after_move:filename).
-// Progress/status lines like "[download] 100% of ..." are ignored.
+// Progress/status lines like "[download] 100% of ..." and our structured
+// markers are ignored.
 export function extractFilename(stdout) {
     const lines = String(stdout).split('\n').map(l => l.trim()).filter(Boolean);
-    const candidates = lines.filter(l => !l.startsWith('['));
+    const candidates = lines.filter(l =>
+        !l.startsWith('[') &&
+        !l.startsWith(PROGRESS_MARKER) &&
+        !l.startsWith(TOTAL_MARKER));
     const line = candidates.length ? candidates[candidates.length - 1] : '';
     return path.basename(line);
 }
@@ -199,6 +242,12 @@ export function extractFilename(stdout) {
 // downloaded" lines to know which file is being fetched and scales progress
 // across all of them (monotonic, capped at 99 until the run completes).
 //
+// It also learns the size of the download so the UI can show "316 MB / 703 MB".
+// `before_dl` reports the planned size of the whole job (the sum of both
+// streams when merging); `--progress-template` reports exact per-file byte
+// counts, speed and ETA. The human-readable progress lines are still parsed as
+// a fallback when the template is unavailable.
+//
 // Fragmented downloads (HLS/DASH) are trickier: their "[download] x%" lines
 // show the CURRENT FRAGMENT's percentage, not the file's — and the percent
 // wobbles back and forth because the fragment's total size is only an
@@ -207,41 +256,182 @@ export function extractFilename(stdout) {
 export function createProgressTracker(job, expectedFiles) {
     let seenFiles = 0;
     let currentFile = 0;
-    return (text) => {
-        const destCount =
-            (text.match(/\[download\]\s+Destination:/g) || []).length +
-            (text.match(/\[download\]\s+.* has already been downloaded/g) || []).length;
-        if (destCount) {
-            seenFiles += destCount;
-            currentFile = Math.max(0, seenFiles - 1);
-            job.fileIndex = Math.min(currentFile + 1, expectedFiles);
-        }
+    let structuredMode = false;
+    let completedBytes = 0;
+    let currentBytes = 0;
+    let currentFileTotal = 0;
+    const fileTotals = new Map();
+    const plannedFileBytes = [];
+    let plannedBytes = Number.isFinite(job.totalBytes) && job.totalBytes > 0 ? job.totalBytes : 0;
 
-        let filePct = null;
-        const fragMatches = [...text.matchAll(/\[download\]\s+(\d+\.?\d*)%.*?\(frag\s+(\d+)\/(\d+)\)/g)];
-        if (fragMatches.length) {
-            const m = fragMatches[fragMatches.length - 1];
-            const n = parseInt(m[2], 10);
-            const total = parseInt(m[3], 10) + 1;
-            filePct = ((n + parseFloat(m[1]) / 100) / total) * 100;
+    const observedTotal = () => {
+        if (plannedBytes > 0) return plannedBytes;
+        let sum = 0;
+        for (const size of fileTotals.values()) sum += size;
+        return sum;
+    };
+
+    const publishBytes = () => {
+        const total = observedTotal();
+        const downloaded = completedBytes + currentBytes;
+        job.downloadedBytes = Math.max(0, Math.round(total > 0 ? Math.min(downloaded, total) : downloaded));
+        if (total > 0) job.totalBytes = Math.round(total);
+        return total;
+    };
+
+    const computeOverall = (filePct) => {
+        const downloaded = completedBytes + currentBytes;
+        let pct;
+        if (plannedBytes > 0) {
+            // The planned total covers every file, so aggregate bytes are a
+            // truer overall percentage than the per-file heuristic.
+            pct = (Math.min(downloaded, plannedBytes) / plannedBytes) * 100;
         } else {
-            const matches = [...text.matchAll(/\[download\]\s+(\d+\.?\d*)%/g)];
-            if (matches.length) {
-                filePct = parseFloat(matches[matches.length - 1][1]);
+            pct = ((currentFile + (filePct ?? 0) / 100) / expectedFiles) * 100;
+        }
+        return Math.min(99, Math.max(0, Math.floor(pct)));
+    };
+
+    const advanceFile = (count, creditedBytes = currentBytes) => {
+        completedBytes += creditedBytes;
+        currentBytes = 0;
+        currentFileTotal = 0;
+        seenFiles += count;
+        currentFile = Math.max(0, seenFiles - 1);
+        job.fileIndex = Math.min(currentFile + 1, expectedFiles);
+    };
+
+    // Structured progress reports a `finished` event for every file — even one
+    // that was already on disk — so in that mode boundaries come from those
+    // events rather than from Destination lines.
+    const finishFile = (bytes) => {
+        const finalBytes = bytes > 0 ? bytes : currentBytes;
+        completedBytes += finalBytes;
+        currentBytes = 0;
+        currentFileTotal = 0;
+        currentFile = Math.min(currentFile + 1, expectedFiles);
+        seenFiles = currentFile;
+        job.fileIndex = Math.min(currentFile + 1, expectedFiles);
+    };
+
+    return (text) => {
+        let changed = false;
+
+        for (const rawLine of String(text ?? '').split('\n')) {
+            const line = rawLine.trim();
+            if (!line) continue;
+
+            if (line.startsWith(`${TOTAL_MARKER}|`)) {
+                structuredMode = true;
+                const parts = line.split('|');
+                const total = parseCount(parts[1]) ?? parseCount(parts[2]);
+                if (total && total > 0) {
+                    plannedBytes = Math.max(plannedBytes, total);
+                    job.totalBytes = Math.round(plannedBytes);
+                    changed = true;
+                }
+                // Per-stream sizes let a resumed job credit a stream that was
+                // "already downloaded" before its progress events appear.
+                for (let i = 0; i < 2; i++) {
+                    const size = parseCount(parts[3 + i * 2]) ?? parseCount(parts[4 + i * 2]);
+                    if (size && size > 0) plannedFileBytes[i] = size;
+                }
+                continue;
+            }
+
+            if (line.startsWith(`${PROGRESS_MARKER}|`)) {
+                structuredMode = true;
+                const parts = line.split('|');
+                const downloaded = parseCount(parts[1]);
+                const total = parseCount(parts[2]) ?? parseCount(parts[3]);
+                const speed = parseCount(parts[4]);
+                const eta = parseCount(parts[5]);
+                const status = parts[8];
+
+                if (downloaded != null) {
+                    currentBytes = Math.max(0, downloaded);
+                    changed = true;
+                }
+                if (total != null && total > 0) {
+                    currentFileTotal = total;
+                    fileTotals.set(currentFile, total);
+                    changed = true;
+                }
+
+                const finished = status === 'finished';
+                if (finished) {
+                    job.speed = undefined;
+                    job.eta = undefined;
+                } else {
+                    job.speed = speed != null && speed > 0 ? speed : undefined;
+                    job.eta = eta != null && eta >= 0 ? eta : undefined;
+                }
+
+                const finishedBytes = finished
+                    ? (downloaded ?? currentFileTotal ?? currentBytes)
+                    : currentBytes;
+                if (finished) finishFile(finishedBytes);
+                publishBytes();
+                const filePct = currentFileTotal > 0 ? (currentBytes / currentFileTotal) * 100 : null;
+                const overall = computeOverall(filePct);
+                if (overall > job.progress) {
+                    job.progress = overall;
+                    changed = true;
+                }
+                continue;
+            }
+
+            if (/\[download\]\s+Destination:/.test(line)) {
+                // In structured mode the next `finished` event marks the
+                // boundary; Destination is only used by the fallback parser.
+                if (!structuredMode) {
+                    advanceFile(1);
+                    changed = true;
+                }
+                continue;
+            }
+
+            if (/\[download\]\s+.* has already been downloaded/.test(line)) {
+                if (!structuredMode) {
+                    const credited = currentBytes > 0 ? currentBytes : (plannedFileBytes[currentFile] || 0);
+                    advanceFile(1, credited);
+                    changed = true;
+                }
+                continue;
+            }
+
+            let filePct = null;
+            const fragMatch = line.match(/\[download\]\s+(\d+\.?\d*)%.*?\(frag\s+(\d+)\/(\d+)\)/);
+            if (fragMatch) {
+                const n = parseInt(fragMatch[2], 10);
+                const total = parseInt(fragMatch[3], 10) + 1;
+                filePct = ((n + parseFloat(fragMatch[1]) / 100) / total) * 100;
+            } else {
+                const pctMatch = line.match(/\[download\]\s+(\d+\.?\d*)%/);
+                if (pctMatch) filePct = parseFloat(pctMatch[1]);
+            }
+
+            const sizeMatch = line.match(/\[download\]\s+(\d+\.?\d*)%\s+of\s+~?\s*([\d.]+)\s*([KMGTP]?i?B)/i);
+            if (filePct == null && !sizeMatch) continue;
+
+            if (sizeMatch) {
+                const total = parseSize(sizeMatch[2], sizeMatch[3]);
+                if (total > 0) {
+                    currentFileTotal = total;
+                    fileTotals.set(currentFile, total);
+                    if (filePct != null) currentBytes = Math.round((total * filePct) / 100);
+                    changed = true;
+                }
+            }
+
+            publishBytes();
+            const overall = computeOverall(filePct);
+            if (overall > job.progress) {
+                job.progress = overall;
+                changed = true;
             }
         }
 
-        const overall = Math.min(
-            99,
-            Math.floor(((currentFile + (filePct ?? 0) / 100) / expectedFiles) * 100),
-        );
-        if (overall > job.progress) {
-            job.progress = overall;
-            return true;
-        }
-        if (destCount) {
-            return true;
-        }
-        return false;
+        return changed;
     };
 }

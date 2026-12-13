@@ -13,6 +13,8 @@ import {
     extractFilename,
     createProgressTracker,
     DEFAULT_VIDEO_QUALITY,
+    PROGRESS_TEMPLATE,
+    TOTAL_TEMPLATE,
 } from './ytdlp-args.js';
 import { savedOptionsToArgs } from './saved-options.js';
 import { getEffectiveDefaults } from './output-defaults.js';
@@ -113,6 +115,8 @@ function loadPersistedJobs() {
             createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
             filename: typeof item.filename === 'string' ? item.filename : undefined,
             error: typeof item.error === 'string' ? item.error.slice(0, MAX_ERROR_LENGTH) : undefined,
+            totalBytes: Number.isFinite(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : undefined,
+            downloadedBytes: Number.isFinite(item.downloadedBytes) && item.downloadedBytes > 0 ? item.downloadedBytes : 0,
             options,
             _process: null,
         });
@@ -385,13 +389,22 @@ async function executeJob(job) {
                 ? { ...job.options, formatSelector }
                 : job.options;
             const args = buildQualityArgs(options, { binDir, downloadsDir, extraArgs });
-            args.push('--newline', '--progress', '--no-simulate');
+            args.push('--newline', '--progress', '--no-simulate', '--no-quiet');
+            args.push('--progress-template', PROGRESS_TEMPLATE);
+            args.push('--print', TOTAL_TEMPLATE);
             args.push('--print', 'after_move:filename');
             args.push('--', jobUrl);
             return args;
         };
 
         const runAttempt = (args, formatSelector = job.options.formatSelector) => new Promise((resolve) => {
+            // Clear size/speed from a previous attempt so a fallback run (or a
+            // resumed job) does not show stale numbers while yt-dlp re-probes.
+            job.totalBytes = undefined;
+            job.downloadedBytes = 0;
+            job.speed = undefined;
+            job.eta = undefined;
+
             const proc = spawn(ytdlpBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
             job._process = proc;
             let filename = '';
@@ -443,6 +456,9 @@ async function executeJob(job) {
                 } else if (code === 0) {
                     job.status = 'completed';
                     job.progress = 100;
+                    if (job.totalBytes > 0) job.downloadedBytes = job.totalBytes;
+                    job.speed = undefined;
+                    job.eta = undefined;
                     job.filename = extractFilename(filename);
                     emitIfTracked(job);
                     saveJobsNow();

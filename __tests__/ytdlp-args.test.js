@@ -57,6 +57,65 @@ describe('createProgressTracker', () => {
     expect(job.progress).toBe(90);
     expect(job.fileIndex).toBe(2);
   });
+
+  it('reports the planned total size and byte counts from structured progress', () => {
+    const job = { progress: 0 };
+    const track = createProgressTracker(job, 1);
+
+    expect(track('__YTDLP_TOTAL__|NA|734003200\n')).toBe(true);
+    expect(job.totalBytes).toBe(734003200);
+
+    track('__YTDLP_PROGRESS__|104857600|734003200|NA|5242880|120|NA|NA|downloading\n');
+    expect(job.downloadedBytes).toBe(104857600);
+    expect(job.totalBytes).toBe(734003200);
+    expect(job.speed).toBe(5242880);
+    expect(job.eta).toBe(120);
+    expect(job.progress).toBe(14);
+  });
+
+  it('aggregates downloaded bytes across a video + audio merge', () => {
+    const job = { progress: 0 };
+    const track = createProgressTracker(job, 2);
+
+    track('__YTDLP_TOTAL__|NA|1000\n');
+    track('[download] Destination: video.f400.mp4\n');
+    track('__YTDLP_PROGRESS__|400|NA|400|100|60|NA|NA|downloading\n');
+    expect(job.downloadedBytes).toBe(400);
+    expect(job.progress).toBe(40);
+
+    track('__YTDLP_PROGRESS__|400|400|NA|100|0|NA|NA|finished\n');
+    track('[download] Destination: audio.f616.m4a\n');
+    expect(job.downloadedBytes).toBe(400);
+
+    track('__YTDLP_PROGRESS__|300|300|NA|100|0|NA|NA|downloading\n');
+    expect(job.downloadedBytes).toBe(700);
+    expect(job.progress).toBe(70);
+  });
+
+  it('parses total size from human-readable progress lines', () => {
+    const job = { progress: 0 };
+    const track = createProgressTracker(job, 1);
+
+    track('[download] Destination: video.mp4\n');
+    track('[download]  50.0% of  100.00MiB\n');
+    expect(job.totalBytes).toBe(104857600);
+    expect(job.downloadedBytes).toBe(52428800);
+  });
+
+  it('credits an already-downloaded stream without double counting', () => {
+    const job = { progress: 0 };
+    const track = createProgressTracker(job, 2);
+
+    track('__YTDLP_TOTAL__|NA|1000|400|400|300|300\n');
+    track('[download] video.mp4 has already been downloaded\n');
+    track('__YTDLP_PROGRESS__|NA|400|NA|NA|NA|NA|NA|finished\n');
+    expect(job.downloadedBytes).toBe(400);
+
+    track('[download] Destination: audio.m4a\n');
+    track('__YTDLP_PROGRESS__|150|300|NA|100|1|NA|NA|downloading\n');
+    expect(job.downloadedBytes).toBe(550);
+    expect(job.progress).toBe(55);
+  });
 });
 
 describe('extractFilename', () => {
@@ -64,6 +123,15 @@ describe('extractFilename', () => {
     const stdout = [
       '[download]  50.0% of  1.00MiB',
       '[download] 100% of  1.00MiB in 00:00:05',
+      'downloads/Me at the zoo.mp4',
+    ].join('\n');
+    expect(extractFilename(stdout)).toBe('Me at the zoo.mp4');
+  });
+
+  it('ignores structured progress markers', () => {
+    const stdout = [
+      '__YTDLP_TOTAL__|NA|8412443',
+      '__YTDLP_PROGRESS__|100|100|NA|1|0|NA|NA|downloading',
       'downloads/Me at the zoo.mp4',
     ].join('\n');
     expect(extractFilename(stdout)).toBe('Me at the zoo.mp4');

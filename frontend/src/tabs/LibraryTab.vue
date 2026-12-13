@@ -155,7 +155,7 @@
                 <span class="status-badge" :class="job.status || 'queued'">{{ job.status || 'queued' }}</span>
               </td>
               <td>
-                <div class="progress-cell">
+                <div class="progress-cell" :title="progressTitle(job)">
                   <div class="progress-bar">
                     <div
                       class="progress-fill"
@@ -163,7 +163,10 @@
                       :style="{ width: progressWidth(job) + '%' }"
                     ></div>
                   </div>
-                  <span class="progress-text">{{ progressText(job) }}</span>
+                  <span class="progress-text">
+                    <span class="progress-pct">{{ progressText(job) }}</span>
+                    <span v-if="progressSizeText(job)" class="progress-size">{{ progressSizeText(job) }}</span>
+                  </span>
                 </div>
               </td>
               <td class="actions-cell">
@@ -486,6 +489,32 @@ function progressClass(job) {
   if (job.status === 'completed') return 'fill-completed'
   if (job.status === 'failed') return 'fill-failed'
   return 'fill-active'
+}
+
+function progressSizeText(job) {
+  if (!job) return ''
+  const total = Number(job.totalBytes) || 0
+  if (total <= 0) return ''
+  const done = Number(job.downloadedBytes) || 0
+  if (job.status === 'completed' || done <= 0) return formatSize(total)
+  return `${formatSize(done)} / ${formatSize(total)}`
+}
+
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.round(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (n) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
+}
+
+function progressTitle(job) {
+  if (!job || job.status !== 'downloading') return ''
+  const parts = []
+  if (Number(job.speed) > 0) parts.push(`${formatSize(job.speed)}/s`)
+  if (Number.isFinite(job.eta) && job.eta >= 0) parts.push(`ETA ${formatDuration(job.eta)}`)
+  return parts.join(' · ')
 }
 
 // API calls
@@ -1071,11 +1100,23 @@ onUnmounted(() => {
   background: linear-gradient(90deg, var(--red), #f87171);
 }
 .progress-text {
-  font-size: 12px;
-  color: var(--muted);
-  min-width: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 84px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.progress-pct {
+  font-size: 12px;
+  color: var(--muted);
+}
+.progress-size {
+  font-size: 10.5px;
+  color: var(--muted);
+  opacity: .75;
+  white-space: nowrap;
 }
 
 /* ── Action buttons (smaller variants) ── */
