@@ -131,10 +131,35 @@
                   @change="toggleSelectAllJobs"
                 >
               </th>
-              <th>Title</th>
-              <th>Status</th>
-              <th>Progress</th>
+              <th
+                v-for="col in jobColumns"
+                :key="col.key"
+                :aria-sort="jobAriaSort(col.key)"
+                scope="col"
+              >
+                <button class="sort-btn" type="button" @click="toggleJobSort(col.key)">
+                  {{ col.label }}
+                  <span class="sort-indicator" aria-hidden="true">{{ jobSortIndicator(col.key) }}</span>
+                </button>
+              </th>
               <th style="text-align:right">Actions</th>
+            </tr>
+            <tr class="filter-row">
+              <th class="select-col"></th>
+              <th v-for="col in jobColumns" :key="`job-filter-${col.key}`">
+                <input
+                  v-model="jobFilters[col.key]"
+                  type="text"
+                  class="column-filter"
+                  :placeholder="`Filter ${col.label.toLowerCase()}`"
+                  :aria-label="`Filter jobs by ${col.label}`"
+                >
+              </th>
+              <th style="text-align:right">
+                <button v-if="hasActiveJobFilters" class="btn btn-quiet btn-xs" type="button" @click="clearJobFilters">
+                  Clear
+                </button>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -289,10 +314,35 @@
                   @change="toggleSelectAllFiles"
                 >
               </th>
-              <th>Filename</th>
-              <th>Size</th>
-              <th>Date</th>
+              <th
+                v-for="col in fileColumns"
+                :key="col.key"
+                :aria-sort="fileAriaSort(col.key)"
+                scope="col"
+              >
+                <button class="sort-btn" type="button" @click="toggleFileSort(col.key)">
+                  {{ col.label }}
+                  <span class="sort-indicator" aria-hidden="true">{{ fileSortIndicator(col.key) }}</span>
+                </button>
+              </th>
               <th style="text-align:right">Action</th>
+            </tr>
+            <tr class="filter-row">
+              <th class="select-col"></th>
+              <th v-for="col in fileColumns" :key="`file-filter-${col.key}`">
+                <input
+                  v-model="fileFilters[col.key]"
+                  type="text"
+                  class="column-filter"
+                  :placeholder="`Filter ${col.label.toLowerCase()}`"
+                  :aria-label="`Filter files by ${col.label}`"
+                >
+              </th>
+              <th style="text-align:right">
+                <button v-if="hasActiveFileFilters" class="btn btn-quiet btn-xs" type="button" @click="clearFileFilters">
+                  Clear
+                </button>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -363,7 +413,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useDialog } from '../composables/useDialog'
 import { useLibrary } from '../composables/useLibrary'
 import { useFloatingMenu } from '../composables/useFloatingMenu'
@@ -401,10 +451,87 @@ const statusFilters = [
   { label: 'Failed', value: 'failed' },
 ]
 
+const jobColumns = [
+  { key: 'title', label: 'Title' },
+  { key: 'status', label: 'Status' },
+  { key: 'progress', label: 'Progress' },
+]
+const jobFilters = reactive(
+  Object.fromEntries(jobColumns.map((col) => [col.key, ''])),
+)
+const jobSortKey = ref('')
+const jobSortDir = ref('asc')
+
+const hasActiveJobFilters = computed(() =>
+  jobColumns.some((col) => jobFilters[col.key].trim() !== ''),
+)
+
+function jobColumnText(job, key) {
+  switch (key) {
+    case 'title': return job.title || job.filename || job.url || ''
+    case 'status': return job.status || 'queued'
+    case 'progress': return `${progressText(job)} ${progressSizeText(job)}`
+    default: return ''
+  }
+}
+
+function jobSortValue(job, key) {
+  switch (key) {
+    case 'title': return job.title || job.filename || job.url || ''
+    case 'status': return job.status || 'queued'
+    case 'progress': return Number(job.progress) || 0
+    default: return ''
+  }
+}
+
+function sortRows(rows, valueOf, key, dir) {
+  const sign = dir === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    const va = valueOf(a, key)
+    const vb = valueOf(b, key)
+    if (typeof va === 'number' && typeof vb === 'number') {
+      return (va - vb) * sign
+    }
+    return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' }) * sign
+  })
+}
+
 const filteredJobs = computed(() => {
-  if (activeFilter.value === 'all') return jobs.value
-  return jobs.value.filter(j => (j.status || 'queued') === activeFilter.value)
+  let rows = jobs.value
+  if (activeFilter.value !== 'all') {
+    rows = rows.filter(j => (j.status || 'queued') === activeFilter.value)
+  }
+  rows = rows.filter(j => jobColumns.every((col) => {
+    const needle = jobFilters[col.key].trim().toLowerCase()
+    if (!needle) return true
+    return jobColumnText(j, col.key).toLowerCase().includes(needle)
+  }))
+  if (!jobSortKey.value) return rows
+  return sortRows(rows, jobSortValue, jobSortKey.value, jobSortDir.value)
 })
+
+function toggleJobSort(key) {
+  if (jobSortKey.value === key) {
+    jobSortDir.value = jobSortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    jobSortKey.value = key
+    jobSortDir.value = 'asc'
+  }
+}
+
+function jobAriaSort(key) {
+  if (jobSortKey.value !== key) return 'none'
+  return jobSortDir.value === 'asc' ? 'ascending' : 'descending'
+}
+
+function jobSortIndicator(key) {
+  if (jobSortKey.value !== key) return '↕'
+  return jobSortDir.value === 'asc' ? '↑' : '↓'
+}
+
+function clearJobFilters() {
+  for (const col of jobColumns) jobFilters[col.key] = ''
+}
 
 const activeCount = computed(() =>
   jobs.value.filter(j => ['queued', 'downloading', 'paused'].includes(j.status || 'queued')).length
@@ -428,6 +555,11 @@ const jobRange = computed(() => {
 watch(jobPageCount, (count) => {
   if (jobPage.value > count) jobPage.value = count
 })
+watch(jobFilters, () => {
+  jobPage.value = 1
+  clearJobSelection()
+})
+watch([jobSortKey, jobSortDir], () => clearJobSelection())
 
 // ── Job multi-select ──
 function jobKey(job) {
@@ -725,11 +857,74 @@ const filesPerPage = ref(10)
 const filePage = ref(1)
 const perPageOptions = [10, 25, 50, 100].map(n => ({ value: n, label: `${n} per page` }))
 
+const fileColumns = [
+  { key: 'name', label: 'Filename' },
+  { key: 'size', label: 'Size' },
+  { key: 'date', label: 'Date' },
+]
+const fileFilters = reactive(
+  Object.fromEntries(fileColumns.map((col) => [col.key, ''])),
+)
+const fileSortKey = ref('')
+const fileSortDir = ref('asc')
+
+const hasActiveFileFilters = computed(() =>
+  fileColumns.some((col) => fileFilters[col.key].trim() !== ''),
+)
+
+function fileColumnText(file, key) {
+  switch (key) {
+    case 'name': return file.name || ''
+    case 'size': return formatSize(file.size)
+    case 'date': return formatDate(file.created)
+    default: return ''
+  }
+}
+
+function fileSortValue(file, key) {
+  switch (key) {
+    case 'name': return file.name || ''
+    case 'size': return Number(file.size) || 0
+    case 'date': return new Date(file.created).getTime() || 0
+    default: return ''
+  }
+}
+
 const filteredFiles = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return files.value
-  return files.value.filter(f => f.name.toLowerCase().includes(q))
+  let rows = files.value
+  if (q) rows = rows.filter(f => (f.name || '').toLowerCase().includes(q))
+  rows = rows.filter(f => fileColumns.every((col) => {
+    const needle = fileFilters[col.key].trim().toLowerCase()
+    if (!needle) return true
+    return fileColumnText(f, col.key).toLowerCase().includes(needle)
+  }))
+  if (!fileSortKey.value) return rows
+  return sortRows(rows, fileSortValue, fileSortKey.value, fileSortDir.value)
 })
+
+function toggleFileSort(key) {
+  if (fileSortKey.value === key) {
+    fileSortDir.value = fileSortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    fileSortKey.value = key
+    fileSortDir.value = 'asc'
+  }
+}
+
+function fileAriaSort(key) {
+  if (fileSortKey.value !== key) return 'none'
+  return fileSortDir.value === 'asc' ? 'ascending' : 'descending'
+}
+
+function fileSortIndicator(key) {
+  if (fileSortKey.value !== key) return '↕'
+  return fileSortDir.value === 'asc' ? '↑' : '↓'
+}
+
+function clearFileFilters() {
+  for (const col of fileColumns) fileFilters[col.key] = ''
+}
 
 const filePageCount = computed(() =>
   Math.max(1, Math.ceil(filteredFiles.value.length / filesPerPage.value))
@@ -745,6 +940,8 @@ const fileRange = computed(() => {
 })
 
 watch(search, () => { filePage.value = 1; clearFileSelection() })
+watch(fileFilters, () => { filePage.value = 1; clearFileSelection() })
+watch([fileSortKey, fileSortDir], () => clearFileSelection())
 watch(filesPerPage, () => { filePage.value = 1 })
 watch(filePageCount, (count) => {
   if (filePage.value > count) filePage.value = count
@@ -1165,6 +1362,62 @@ onUnmounted(() => {
 /* ── Queue controls row ── */
 .queue-controls .btn svg {
   flex-shrink: 0;
+}
+
+/* ── Sortable / filterable table headers ── */
+.sort-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sort-btn:hover,
+.sort-btn:focus-visible {
+  color: var(--text);
+  outline: none;
+}
+.sort-indicator {
+  color: var(--faint);
+  font-size: 10px;
+}
+.sort-btn:hover .sort-indicator,
+.sort-btn:focus-visible .sort-indicator {
+  color: var(--brand);
+}
+.filter-row th {
+  padding: 6px 8px;
+  background: var(--surface-2);
+}
+.column-filter {
+  width: 100%;
+  min-width: 78px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.column-filter::placeholder {
+  color: var(--faint);
+}
+.column-filter:focus {
+  border-color: var(--brand);
+  outline: none;
 }
 
 /* ── Multi-select ── */
