@@ -77,6 +77,16 @@ npm run tls:nss        # imports the CA into Firefox/Chrome — close browsers f
 serves `https://…:443`; `http://ytdlp.local` then redirects there. Remove with
 `npm run tls:remove`.
 
+## Updating
+
+```bash
+git pull
+npm run setup
+systemctl --user restart ytdlp-app   # only if you installed the Linux service
+```
+
+The restart matters: `setup` rebuilds the page, but a server that is already running keeps the old code. If you use `npm start` instead, stop it and start it again.
+
 ## Where things live
 
 | What | Where |
