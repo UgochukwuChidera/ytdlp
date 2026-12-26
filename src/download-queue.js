@@ -2,22 +2,18 @@ import { spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { getBinDir, resolveBinary } from './binary-manager.js';
+import { resolveBinary } from './binary-manager.js';
 import { DOWNLOADS_DIR, BIN_DIR, DATA_DIR, ensureDir } from './paths.js';
 import {
     normalizeVideoUrl,
     sanitizeOutputTemplate,
-    filterExtraArgs,
-    buildQualityArgs,
     fallbackFormatSelector,
     extractFilename,
     createProgressTracker,
-    DEFAULT_VIDEO_QUALITY,
     PROGRESS_TEMPLATE,
     TOTAL_TEMPLATE,
 } from './ytdlp-args.js';
-import { savedOptionsToArgs } from './saved-options.js';
-import { getEffectiveDefaults } from './output-defaults.js';
+import { resolveJobOptions, buildJobArgs } from './job-command.js';
 
 // Download jobs run in independent yt-dlp subprocesses; fill every slot by
 // default so batches are not serialized. Users can pick 1–10 in Settings.
@@ -192,33 +188,14 @@ export function addJob(url, options = {}) {
     }
     ensureDir(BIN_DIR);
     const id = generateId();
-    const { title: titleOption, format: formatOption, audioFormat: audioFormatOption, area, ...restOptions } = options;
-    const effective = getEffectiveDefaults(area);
-    const has = (key) => options[key] !== undefined;
-    // An explicitly sent 'auto' means "no container constraint" and must not
-    // be replaced by the saved default.
-    const format = has('format')
-        ? (formatOption === 'auto' ? undefined : formatOption)
-        : (effective && effective.videoFormat !== 'auto' ? effective.videoFormat : undefined);
-    const definedRest = Object.fromEntries(
-        Object.entries(restOptions).filter(([, value]) => value !== undefined),
-    );
     const job = {
         id,
         url: normalizedUrl,
-        title: typeof titleOption === 'string' ? titleOption.slice(0, 300) : normalizedUrl,
+        title: typeof options.title === 'string' ? options.title.slice(0, 300) : normalizedUrl,
         status: 'queued',
         progress: 0,
         createdAt: Date.now(),
-        options: {
-            format,
-            quality: effective ? effective.quality : DEFAULT_VIDEO_QUALITY,
-            audioOnly: false,
-            audioFormat: has('audioFormat')
-                ? audioFormatOption
-                : (effective ? effective.audioFormat : 'm4a'),
-            ...definedRest,
-        },
+        options: resolveJobOptions(options),
         _process: null,
     };
     jobs.set(id, job);
@@ -366,10 +343,8 @@ export function processQueue() {
 
 async function executeJob(job) {
     try {
-        const binDir = getBinDir();
         const ytdlpBin = resolveBinary('yt-dlp');
-        const downloadsDir = DOWNLOADS_DIR;
-        ensureDir(downloadsDir);
+        ensureDir(DOWNLOADS_DIR);
 
         const jobUrl = normalizeVideoUrl(job.url);
         if (!jobUrl) {
@@ -380,15 +355,8 @@ async function executeJob(job) {
         }
         job.url = jobUrl;
 
-        const extraArgs = [
-            ...filterExtraArgs(job.options.extraArgs),
-            ...savedOptionsToArgs(),
-        ];
         const makeArgs = (formatSelector) => {
-            const options = formatSelector
-                ? { ...job.options, formatSelector }
-                : job.options;
-            const args = buildQualityArgs(options, { binDir, downloadsDir, extraArgs });
+            const args = buildJobArgs(job.options, formatSelector);
             args.push('--newline', '--progress', '--no-simulate', '--no-quiet');
             args.push('--progress-template', PROGRESS_TEMPLATE);
             args.push('--print', TOTAL_TEMPLATE);

@@ -872,3 +872,25 @@ describe('API Endpoints', () => {
     });
   });
 });
+
+describe('lookup and preview routes', () => {
+  it('GET /api/lookup keeps a video link a video unless the playlist is asked for', async () => {
+    runner.dumpJson.mockResolvedValue({ id: 'a', title: 'A', formats: [] });
+    const res = await request(app).get('/api/lookup?url=https://example.com/a').expect(200);
+    expect(res.body.kind).toBe('video');
+    expect(runner.dumpJson).toHaveBeenLastCalledWith('https://example.com/a', ['--flat-playlist', '--no-playlist']);
+
+    await request(app).get('/api/lookup?url=https://example.com/a&playlist=1').expect(200);
+    expect(runner.dumpJson).toHaveBeenLastCalledWith('https://example.com/a', ['--flat-playlist', '--yes-playlist']);
+  });
+
+  it('rejects non-http URLs', async () => {
+    await request(app).get('/api/lookup?url=file:///etc/passwd').expect(400);
+    await request(app).post('/api/preview').send({ url: '--exec=id' }).expect(400);
+  });
+
+  it('POST /api/preview rejects a template that escapes the downloads folder', async () => {
+    await request(app).post('/api/preview')
+      .send({ url: 'https://example.com/a', outputTemplate: '../x' }).expect(400);
+  });
+});

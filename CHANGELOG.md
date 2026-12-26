@@ -2,7 +2,24 @@
 
 All notable changes to the YT-DLP Web Interface.
 
-## [Unreleased] — 2026-11-20
+## [2.0.0] — 2026-12-26
+
+### Changed
+- Rebuilt the interface: a compact layout with the queue beside every screen, light and dark themes, and self-hosted fonts.
+- "Fetch Metadata", "Scrape Playlist" and "List Formats" are one lookup that needs a single yt-dlp run.
+- The interface no longer polls; the queue and library follow the server's event stream.
+- A resolution the chosen container can't deliver (such as 2160p in MP4) now downloads in the codec that has it, instead of quietly returning 1080p.
+- Queue filters, pagination and multi-select are replaced by status groups with group actions.
+
+### Added
+- A preview of the exact yt-dlp command, with copy.
+- `GET /api/lookup` and `POST /api/preview`.
+
+### Fixed
+- Unticking a yt-dlp option and applying now removes it.
+- Saved download defaults now respect the area for batch downloads.
+
+## [1.1.0] — 2026-11-20
 
 ### Added
 - Accessible tooltips on the download composer's output settings.

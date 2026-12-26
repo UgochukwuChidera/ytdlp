@@ -1,8 +1,19 @@
-export const appVersion = '1.0.0'
+export const appVersion = '2.0.0'
 
 export const changelog = [
   {
-    version: 'Unreleased',
+    version: '2.0.0',
+    date: '26 Dec 2026',
+    items: [
+      'Rebuilt interface: the queue sits beside every screen.',
+      'One lookup detects a video or a playlist and returns its formats at once.',
+      'Every download shows the yt-dlp command it will run, ready to copy.',
+      'The queue and library update live instead of polling.',
+      'Unticking a yt-dlp option and applying now actually removes it.',
+    ],
+  },
+  {
+    version: '1.1.0',
     date: '20 Nov 2026',
     items: [
       'Download composer now separates Video and Audio output modes.',
