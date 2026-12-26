@@ -55,6 +55,8 @@ import {
     savedOptionsToArgs,
 } from './src/saved-options.js';
 import { dumpJson } from './src/ytdlp-runner.js';
+import { previewCommand } from './src/job-command.js';
+import { shapeLookup } from './src/lookup.js';
 import {
     getOutputDefaults,
     getEffectiveDefaults,
@@ -374,6 +376,39 @@ app.get('/api/options', (req, res) => {
     res.json({ _platform: process.platform, ...deepClone(YTDLP_OPTIONS), saved: getSavedOptions() });
 });
 
+// One yt-dlp run that answers "is this a video or a playlist?" and returns
+// everything needed to show it. A video link that also names a playlist stays a
+// video unless ?playlist=1 asks for the whole list.
+app.get('/api/lookup', async (req, res) => {
+    const url = normalizeVideoUrl(req.query.url);
+    if (!url) return res.status(400).json({ error: 'A valid http(s) URL is required' });
+
+    try {
+        const scope = req.query.playlist === '1' ? '--yes-playlist' : '--no-playlist';
+        const data = await dumpJson(url, ['--flat-playlist', scope]);
+        res.json(shapeLookup(data));
+    } catch (error) {
+        console.error('Lookup error:', error);
+        res.status(500).json({ error: String(error.message || 'Lookup failed').slice(0, 500) });
+    }
+});
+
+// The command a queued download would run, built by the same code that runs it.
+app.post('/api/preview', (req, res) => {
+    const url = normalizeVideoUrl(req.body.url);
+    if (!url) return res.status(400).json({ error: 'A valid http(s) URL is required' });
+    if (req.body.outputTemplate && !sanitizeOutputTemplate(req.body.outputTemplate)) {
+        return res.status(400).json({ error: 'The filename template cannot contain /, \\ or ..' });
+    }
+
+    try {
+        res.json(previewCommand(url, req.body));
+    } catch (error) {
+        console.error('Preview error:', error);
+        res.status(500).json({ error: 'Failed to build the command' });
+    }
+});
+
 app.get('/api/format-list', async (req, res) => {
     const url = normalizeVideoUrl(req.query.url);
     if (!url) return res.status(400).json({ error: 'URL is required' });
@@ -592,6 +627,7 @@ app.post('/api/download/queue/batch', (req, res) => {
                 formatSelector: req.body.formatSelector,
                 outputTemplate: req.body.outputTemplate,
                 options: req.body.options,
+                area: req.body.area,
                 title: (typeof titles[i] === 'string' && titles[i]) || title || url,
             });
             return { jobId: id, url };

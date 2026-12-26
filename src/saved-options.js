@@ -26,6 +26,9 @@ export function applySavedOptions(options) {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
         throw new Error('Invalid options payload');
     }
+    // The caller sends the whole form, so this replaces what was saved; merging
+    // would leave an unticked flag silently active on every later download.
+    saved = {};
     const applied = [];
     for (const [key, rawValue] of Object.entries(options)) {
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;

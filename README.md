@@ -1,42 +1,43 @@
-# YT-DLP Web Interface
+# yt-dlp app
 
-A local web app for [yt-dlp](https://github.com/yt-dlp/yt-dlp): a Node.js + Express backend with a Vue 3 frontend. Paste a URL, pick a quality, and the video lands in `~/Downloads/ytdlp-app` — with a live progress queue, a subscriptions manager for channels, and per-download yt-dlp options.
+A local web interface for [yt-dlp](https://github.com/yt-dlp/yt-dlp). Paste a link, pick a row, and see the exact command before it runs.
 
-Everything runs on your machine. No accounts, no cloud, no server bill.
+Everything runs on your machine: no accounts, no cloud.
 
-## Features
+![The Download screen: a format table, the yt-dlp command it will run, and the queue on the right](docs/screenshots/download.png)
 
-- **Metadata lookup** — fetch video details (title, thumbnail, duration, uploader) from any supported URL
-- **Playlist & channel scraping** — list every video in a playlist or channel and batch-queue them
-- **Download queue** — parallel jobs (1–10), live SSE progress, pause/resume/cancel, survives restarts
-- **Library** — browse completed files, search, open in the file manager, save to device, delete
-- **Subscriptions** — save channels, scrape their latest videos, batch download
-- **Options** — fine-tune yt-dlp flags applied to every download
-- **System** — one-click install/update of the managed yt-dlp and ffmpeg binaries
-- **Local hostnames** — `http://ytdlp.local:4444` via a hosts-file alias
+## What it does
 
-## Prerequisites
+- **One lookup.** Paste a video, playlist or channel link; the app works out which it is.
+- **Readable formats.** One row per resolution with estimated size, and the full yt-dlp format list one click away.
+- **No hidden flags.** The command preview is built by the same code that runs the download. Copy it into a terminal if you prefer.
+- **A queue on every screen.** 1–10 parallel downloads with live progress, pause, resume and retry. It survives restarts.
+- **Library.** Search, open, save a copy, delete.
+- **Subscriptions.** Keep channels, browse their videos, download a selection.
+- **Settings.** Install and update yt-dlp and ffmpeg, set defaults, and toggle yt-dlp options.
 
-- **Node.js** 20+ (ESM)
-- **Linux** (optional): `xdg-utils` (xdg-open) or `glib2` (gio) — needed for the "Open file/folder" buttons; `npm run service:install` checks for them
+| Playlist | Library |
+| --- | --- |
+| ![Selecting videos from a playlist](docs/screenshots/playlist.png) | ![Finished files with open, save and delete](docs/screenshots/library.png) |
 
-## Setup
+| Dark theme | Phone width |
+| --- | --- |
+| <img src="docs/screenshots/dark.png" alt="The Download screen in the dark theme" width="640"> | <img src="docs/screenshots/phone.png" alt="The Download screen on a narrow screen" width="200"> |
+
+<sub>Screenshots use made-up sample data.</sub>
+
+## Quick start
+
+You need **Node.js 20+**. On Linux, `xdg-utils` or `glib2` enables the "Open file" and "Open folder" buttons.
 
 ```bash
-# 1. Clone the repository
-git clone <repo-url> && cd ytdlp-app
-
-# 2. Install dependencies and build the frontend
-npm run setup
-
-# 3. Start the server
-npm start
-
-# 4. Open the app
-#    http://localhost:4444
+git clone https://github.com/UgochukwuChidera/ytdlp.git
+cd ytdlp
+npm run setup   # install dependencies and build the interface
+npm start       # http://localhost:4444
 ```
 
-On first launch, open **Settings → System** and click **Download all** to fetch the `yt-dlp` and `ffmpeg` binaries into the managed data directory (`~/.local/share/ytdlp-app/bin` on Linux, `~/Library/Application Support/ytdlp-app/bin` on macOS). Downloads won't work until then.
+On first launch, open **Settings** and click **Download all** to fetch `yt-dlp` and `ffmpeg`.
 
 ## Run it as a background service (optional)
 
@@ -76,13 +77,24 @@ npm run tls:nss        # imports the CA into Firefox/Chrome — close browsers f
 serves `https://…:443`; `http://ytdlp.local` then redirects there. Remove with
 `npm run tls:remove`.
 
-## Folders
+## Updating
+
+```bash
+git pull
+npm run setup
+systemctl --user restart ytdlp-app   # only if you installed the Linux service
+```
+
+The restart matters: `setup` rebuilds the page, but a server that is already running keeps the old code. If you use `npm start` instead, stop it and start it again.
+
+## Where things live
 
 | What | Where |
-|---|---|
-| Downloads | `~/Downloads/ytdlp-app` (override: `YTDLP_DOWNLOADS_DIR`) |
-| Binaries | `~/.local/share/ytdlp-app/bin` (platform app data dir) |
-| Subscriptions/options | same data dir (`channels.json`, saved options) |
+| --- | --- |
+| Downloads | `~/Downloads/ytdlp-app` (override with `YTDLP_DOWNLOADS_DIR`) |
+| Binaries, queue, subscriptions, download defaults | `~/.local/share/ytdlp-app` on Linux, `~/Library/Application Support/ytdlp-app` on macOS |
+
+The yt-dlp options and the parallel-download count are kept in memory and reset when the server restarts.
 
 ## Configuration (env vars)
 
@@ -112,14 +124,20 @@ Until that's done the service simply skips port 80 and stays reachable at
 ## Development
 
 ```bash
-npm start                          # backend on :4444
-cd frontend && npm run dev        # Vite dev server on :5173 (proxies /api to :4444)
-npm test                          # backend test suite
+npm start                      # backend on :4444
+cd frontend && npm run dev     # Vite dev server on :5173, proxying /api
+npm test                       # backend tests
 ```
 
-The frontend is built into `frontend/dist` and served statically by the server.
+| Path | What is in it |
+| --- | --- |
+| `server.js` | HTTP and event-stream API |
+| `src/job-command.js` | Builds the yt-dlp command, for both the queue and the preview |
+| `src/lookup.js` | Turns one yt-dlp run into a video or a playlist |
+| `src/download-queue.js` | Parallel jobs, progress, persistence |
+| `frontend/src` | Vue 3 interface |
+| `docs/` | Screenshots and the yt-dlp options reference |
 
-## Security notes
+## Security
 
-- The server binds to `127.0.0.1` only and has no authentication — it is designed for single-user local use. Don't expose it to your LAN or the internet without adding auth first.
-- The queue state lives in memory; restarting the server clears active jobs (files on disk are untouched).
+The server has no authentication and binds to `127.0.0.1` only. It is built for one person on one machine: don't expose it to a network without adding authentication.
