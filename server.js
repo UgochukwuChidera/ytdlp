@@ -44,6 +44,7 @@ import { YTDLP_OPTIONS } from './src/ytdlp-options.js';
 import {
     normalizeVideoUrl,
     sanitizeOutputTemplate,
+    sanitizeSubLangs,
     filterExtraArgs,
     buildQualityArgs,
     extractFilename,
@@ -394,7 +395,14 @@ app.get('/api/lookup', async (req, res) => {
 });
 
 // The command a queued download would run, built by the same code that runs it.
+// A mistyped caption language should be refused, not swapped for English.
+function badSubLangs({ captionsOnly, subLangs }) {
+    return Boolean(captionsOnly) && subLangs !== undefined && !sanitizeSubLangs(subLangs);
+}
+const SUB_LANGS_ERROR = 'Captions language should look like "en" or "en,fr"';
+
 app.post('/api/preview', (req, res) => {
+    if (badSubLangs(req.body)) return res.status(400).json({ error: SUB_LANGS_ERROR });
     const url = normalizeVideoUrl(req.body.url);
     if (!url) return res.status(400).json({ error: 'A valid http(s) URL is required' });
     if (req.body.outputTemplate && !sanitizeOutputTemplate(req.body.outputTemplate)) {
@@ -585,6 +593,7 @@ app.get('/api/download/queue/events', (req, res) => {
 });
 
 app.post('/api/download/queue', (req, res) => {
+    if (badSubLangs(req.body)) return res.status(400).json({ error: SUB_LANGS_ERROR });
     const url = normalizeVideoUrl(req.body.url);
     if (!url) {
         return res.status(400).json({ error: 'A valid http(s) URL is required' });
@@ -604,6 +613,7 @@ app.post('/api/download/queue', (req, res) => {
 });
 
 app.post('/api/download/queue/batch', (req, res) => {
+    if (badSubLangs(req.body)) return res.status(400).json({ error: SUB_LANGS_ERROR });
     const { urls: rawUrls, title } = req.body;
     if (!rawUrls || !Array.isArray(rawUrls) || rawUrls.length === 0) {
         return res.status(400).json({ error: 'URLs array is required' });
@@ -628,6 +638,10 @@ app.post('/api/download/queue/batch', (req, res) => {
                 outputTemplate: req.body.outputTemplate,
                 options: req.body.options,
                 area: req.body.area,
+                captionsOnly: req.body.captionsOnly,
+                subLangs: req.body.subLangs,
+                subFormat: req.body.subFormat,
+                autoSubs: req.body.autoSubs,
                 title: (typeof titles[i] === 'string' && titles[i]) || title || url,
             });
             return { jobId: id, url };

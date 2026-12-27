@@ -32,6 +32,11 @@ const format = (f) => ({
     note: f.format_note || null,
 });
 
+// Uploaded captions first, then YouTube's automatic ones.
+const captionTracks = (tracks, auto) => Object.entries(tracks || {})
+    .filter(([lang]) => lang !== 'live_chat')
+    .map(([lang, files]) => ({ lang, name: files?.find?.((f) => f.name)?.name || lang, auto }));
+
 // A channel's front page yields playlists of videos (Videos, Shorts, ...), so
 // flatten nested entries and drop anything without a URL to download.
 function flatten(entries, out = [], seen = new Set()) {
@@ -66,6 +71,7 @@ export function shapeLookup(data) {
             uploadDate: info.upload_date || null,
             viewCount: Number.isFinite(info.view_count) ? info.view_count : null,
         },
+        captions: [...captionTracks(info.subtitles, false), ...captionTracks(info.automatic_captions, true)],
         formats: (Array.isArray(info.formats) ? info.formats : [])
             // Storyboards are preview images, not something to download.
             .filter((f) => f && f.format_id != null && f.ext !== 'mhtml')

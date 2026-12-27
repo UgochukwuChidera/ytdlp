@@ -27,14 +27,16 @@
         </div>
       </header>
 
-      <OptionsBar :options="options" hide-quality @mode="selector = ''" />
+      <OptionsBar v-model:track="track" :options="options" :tracks="tracks" hide-quality @mode="selector = ''" />
+
+      <div v-if="captions && !tracks.length" class="notice">This video has no captions.</div>
 
       <div v-if="selector" class="notice row">
         <span class="grow">Using exact format <code class="mono">{{ selector }}</code><span v-if="silent" class="muted"> (video only, no sound)</span></span>
         <button type="button" class="link" @click="selector = ''">Back to presets</button>
       </div>
 
-      <div v-if="table.rows.length" class="table-wrap">
+      <div v-if="!captions && table.rows.length" class="table-wrap">
         <table>
           <thead>
             <tr><th class="pick"><span class="sr-only">Pick</span></th><th>Quality</th><th>Container</th><th class="hide-narrow">Video</th><th class="hide-narrow">Audio</th><th class="right">Size</th></tr>
@@ -65,12 +67,12 @@
         </select>
       </label>
 
-      <FormatList v-if="result.formats.length" :formats="result.formats" :seconds="video.duration || 0" :selected="selector" @pick="pickFormat" />
+      <FormatList v-if="!captions && result.formats.length" :formats="result.formats" :seconds="video.duration || 0" :selected="selector" @pick="pickFormat" />
 
-      <CommandPreview :url="video.url || result.query" :body="body" />
+      <CommandPreview v-if="!captions || tracks.length" :url="video.url || result.query" :body="body" />
 
       <div class="row">
-        <button type="button" class="btn primary big" :disabled="busy" @click="download">{{ downloadLabel }}</button>
+        <button type="button" class="btn primary big" :disabled="busy || (captions && !tracks.length)" @click="download">{{ downloadLabel }}</button>
       </div>
     </template>
 
@@ -107,6 +109,7 @@ import { requestBody, useOutputOptions } from '../composables/useOutputOptions'
 import { useQueue } from '../composables/useQueue'
 import { useSystem } from '../composables/useSystem'
 import { bytes, count, date, duration, thumbnail } from '../lib/format'
+import { defaultTrack, trackKey } from '../lib/captions'
 import { closestQuality, presetRows } from '../lib/presets'
 
 const { input, loading, error, result, previous, lookup, back } = useLookup()
@@ -115,6 +118,7 @@ const { missing } = useSystem()
 const options = useOutputOptions('home')
 
 const selector = ref('')
+const track = ref('')
 const silent = ref(false)
 const selected = ref([])
 const busy = ref(false)
@@ -122,6 +126,7 @@ const busy = ref(false)
 // A new result starts clean: format codes only mean something for their own video.
 watch(result, (next) => {
   selector.value = ''
+  track.value = defaultTrack(next?.captions || [])
   selected.value = next?.kind === 'playlist' ? next.entries.map((v) => v.url) : []
 }, { immediate: true })
 
@@ -134,6 +139,10 @@ const meta = computed(() => [
 ].filter(Boolean).join(' · '))
 const inPlaylist = computed(() => /[?&]list=/.test(result.value.query))
 
+const captions = computed(() => options.mode === 'captions')
+const tracks = computed(() => result.value.captions || [])
+const chosenTrack = computed(() => tracks.value.find((t) => trackKey(t) === track.value))
+
 const table = computed(() => presetRows(result.value.formats, video.value.duration, options.container))
 const quality = computed(() => closestQuality(table.value.rows, options.quality))
 const picked = computed(() => (selector.value ? '' : options.mode === 'audio' ? 'audio' : quality.value))
@@ -145,6 +154,7 @@ const body = computed(() => {
   if (result.value?.kind !== 'video') return base
   if (selector.value) return { area: base.area, outputTemplate: base.outputTemplate, formatSelector: selector.value }
   if (options.mode === 'audio') return base
+  if (captions.value) return { ...base, subLangs: chosenTrack.value?.lang || 'en', autoSubs: Boolean(chosenTrack.value?.auto) }
   const format = row.value?.format === 'auto' ? 'auto' : base.format
   return { ...base, quality: quality.value, format }
 })
@@ -152,6 +162,7 @@ const body = computed(() => {
 const estimate = (size) => (size ? `≈ ${bytes(size)}` : '—')
 
 const downloadLabel = computed(() => {
+  if (captions.value) return `Download ${chosenTrack.value?.lang || ''} captions (.${options.subFormat})`
   if (selector.value) return `Download format ${selector.value}`
   if (options.mode === 'audio') return `Download ${options.audioFormat} audio`
   const name = quality.value === 'best' ? 'best quality' : quality.value

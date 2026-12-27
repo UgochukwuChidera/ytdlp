@@ -53,6 +53,7 @@ export const ALLOWED_FORMATS = ['mp4', 'webm', 'mkv'];
 export const ALLOWED_AUDIO_FORMATS = ['mp3', 'm4a', 'opus', 'flac', 'wav'];
 // yt-dlp accepts 0 (best) through 10 (worst), or an explicit bitrate.
 export const ALLOWED_AUDIO_QUALITIES = ['0', '128K', '192K', '256K', '320K'];
+export const ALLOWED_SUB_FORMATS = ['srt', 'vtt'];
 const DEFAULT_OUTPUT_TEMPLATE = '%(title)s.%(ext)s';
 
 // Machine-readable markers so progress can be parsed without scraping the
@@ -130,6 +131,24 @@ export function sanitizeFormatSelector(selector) {
     return value;
 }
 
+// A comma-separated list of language codes or patterns ("en", "en.*,fr").
+export function sanitizeSubLangs(value) {
+    if (typeof value !== 'string') return null;
+    const langs = value.replace(/\s+/g, '');
+    if (!langs || langs.length > 100 || langs.startsWith('-')) return null;
+    return /^[A-Za-z0-9_.*-]+(,[A-Za-z0-9_.*-]+)*$/.test(langs) ? langs : null;
+}
+
+// yt-dlp exits successfully when a video has no captions in the asked-for
+// language, so the only proof that something was saved is in its output.
+export function captionFile(stdout, subFormat) {
+    const written = String(stdout).match(/Writing video subtitles to: (.+)/);
+    const present = String(stdout).match(/Video subtitle (.+) is already present/);
+    if (!written) return present ? present[1].trim() : null;
+    const format = ALLOWED_SUB_FORMATS.includes(subFormat) ? subFormat : 'srt';
+    return path.basename(written[1].trim()).replace(/\.[^.]+$/, `.${format}`);
+}
+
 export function isDangerousFlag(flag) {
     if (typeof flag !== 'string') return true;
     if (flag === '--') return true;
@@ -166,11 +185,20 @@ export function filterExtraArgs(extraArgs) {
     return filtered;
 }
 
-export function buildQualityArgs({ format, quality, audioOnly, audioFormat, audioQuality, formatSelector, outputTemplate }, { binDir, downloadsDir, extraArgs = [] }) {
+export function buildQualityArgs({ format, quality, audioOnly, audioFormat, audioQuality, formatSelector, outputTemplate, captionsOnly, subLangs, subFormat, autoSubs }, { binDir, downloadsDir, extraArgs = [] }) {
     const args = ['--no-warnings', '--ffmpeg-location', binDir, '-P', downloadsDir];
     const tpl = sanitizeOutputTemplate(outputTemplate) || DEFAULT_OUTPUT_TEMPLATE;
     const container = ALLOWED_FORMATS.includes(format) ? format : null;
     const explicitFormat = sanitizeFormatSelector(formatSelector);
+
+    if (captionsOnly) {
+        args.push('--skip-download', '--write-subs');
+        if (autoSubs === true) args.push('--write-auto-subs');
+        args.push('--sub-langs', sanitizeSubLangs(subLangs) || 'en');
+        args.push('--convert-subs', ALLOWED_SUB_FORMATS.includes(subFormat) ? subFormat : 'srt');
+        args.push('-o', tpl, ...extraArgs);
+        return args;
+    }
 
     if (explicitFormat) {
         // An explicitly chosen yt-dlp format wins over every preset.

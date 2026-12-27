@@ -9,6 +9,7 @@ import {
     sanitizeOutputTemplate,
     fallbackFormatSelector,
     extractFilename,
+    captionFile,
     createProgressTracker,
     PROGRESS_TEMPLATE,
     TOTAL_TEMPLATE,
@@ -359,7 +360,8 @@ async function executeJob(job) {
             const args = buildJobArgs(job.options, formatSelector);
             args.push('--newline', '--progress', '--no-simulate', '--no-quiet');
             args.push('--progress-template', PROGRESS_TEMPLATE);
-            args.push('--print', TOTAL_TEMPLATE);
+            // The planned size describes the video, which captions don't fetch.
+            if (!job.options.captionsOnly) args.push('--print', TOTAL_TEMPLATE);
             args.push('--print', 'after_move:filename');
             args.push('--', jobUrl);
             return args;
@@ -386,7 +388,8 @@ async function executeJob(job) {
             const singleFormat = typeof formatSelector === 'string' &&
                 formatSelector.trim() &&
                 !formatSelector.includes('+');
-            const expectedFiles = job.options.audioOnly || singleFormat ? 1 : 2;
+            const { audioOnly, captionsOnly, subFormat } = job.options;
+            const expectedFiles = audioOnly || captionsOnly || singleFormat ? 1 : 2;
             job.expectedFiles = expectedFiles;
             job.fileIndex = 1;
             const trackProgress = createProgressTracker(job, expectedFiles);
@@ -421,13 +424,15 @@ async function executeJob(job) {
                     emitIfTracked(job);
                     saveJobsNow();
                     resolve({ cancelled: true });
+                } else if (code === 0 && captionsOnly && !captionFile(filename, subFormat)) {
+                    resolve({ ok: false, error: 'No captions in that language for this video' });
                 } else if (code === 0) {
                     job.status = 'completed';
                     job.progress = 100;
                     if (job.totalBytes > 0) job.downloadedBytes = job.totalBytes;
                     job.speed = undefined;
                     job.eta = undefined;
-                    job.filename = extractFilename(filename);
+                    job.filename = captionsOnly ? captionFile(filename, subFormat) : extractFilename(filename);
                     emitIfTracked(job);
                     saveJobsNow();
                     resolve({ ok: true });
@@ -450,7 +455,7 @@ async function executeJob(job) {
         let result = await runAttempt(makeArgs());
         if (result.cancelled || result.ok) return;
 
-        if (!job.options.audioOnly && isFormatError(result.error) && job.status === 'downloading' && !jobCancelFlags.has(job.id)) {
+        if (!job.options.audioOnly && !job.options.captionsOnly && isFormatError(result.error) && job.status === 'downloading' && !jobCancelFlags.has(job.id)) {
             const fallbackSelector = fallbackFormatSelector(job.options.quality);
             job.progress = 0;
             job.error = '';

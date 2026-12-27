@@ -2,6 +2,11 @@
 
 All notable changes to the YT-DLP Web Interface.
 
+## [2.1.0] — 2026-12-26
+
+### Added
+- Captions mode: download subtitles as `.srt` or `.vtt` without the video.
+
 ## [2.0.0] — 2026-12-26
 
 ### Changed

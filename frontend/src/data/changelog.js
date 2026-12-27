@@ -1,6 +1,11 @@
-export const appVersion = '2.0.0'
+export const appVersion = '2.1.0'
 
 export const changelog = [
+  {
+    version: '2.1.0',
+    date: '26 Dec 2026',
+    items: ['Captions mode: download subtitles as .srt or .vtt without the video.'],
+  },
   {
     version: '2.0.0',
     date: '26 Dec 2026',

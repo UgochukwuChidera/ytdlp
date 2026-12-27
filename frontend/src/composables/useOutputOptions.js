@@ -12,6 +12,9 @@ function create(area) {
     container: '',
     audioFormat: 'm4a',
     audioQuality: '0',
+    subLang: 'en',
+    subFormat: 'srt',
+    autoSubs: true,
     template: '',
     touched: false,
   })
@@ -40,6 +43,9 @@ export function requestBody(options) {
   const body = { area: options.area, outputTemplate: options.template.trim() || undefined }
   if (options.mode === 'audio') {
     return { ...body, audioOnly: true, audioFormat: options.audioFormat, audioQuality: options.audioQuality }
+  }
+  if (options.mode === 'captions') {
+    return { ...body, captionsOnly: true, subLangs: options.subLang.trim() || 'en', subFormat: options.subFormat, autoSubs: options.autoSubs }
   }
   return { ...body, quality: options.quality, format: options.container || 'auto' }
 }

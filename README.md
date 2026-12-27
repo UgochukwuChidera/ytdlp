@@ -10,6 +10,7 @@ Everything runs on your machine: no accounts, no cloud.
 
 - **One lookup.** Paste a video, playlist or channel link; the app works out which it is.
 - **Readable formats.** One row per resolution with estimated size, and the full yt-dlp format list one click away.
+- **Captions on their own.** Save subtitles as `.srt` or `.vtt` without downloading the video, for one video or a whole playlist.
 - **No hidden flags.** The command preview is built by the same code that runs the download. Copy it into a terminal if you prefer.
 - **A queue on every screen.** 1–10 parallel downloads with live progress, pause, resume and retry. It survives restarts.
 - **Library.** Search, open, save a copy, delete.
