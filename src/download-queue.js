@@ -15,6 +15,7 @@ import {
     TOTAL_TEMPLATE,
 } from './ytdlp-args.js';
 import { resolveJobOptions, buildJobArgs } from './job-command.js';
+import { downloadKey, stagingDir, publish, discard, remember, findExisting } from './library.js';
 
 // Download jobs run in independent yt-dlp subprocesses; fill every slot by
 // default so batches are not serialized. Users can pick 1–10 in Settings.
@@ -29,8 +30,11 @@ let activeCount = 0;
 let maxConcurrency = DEFAULT_CONCURRENCY;
 let progressCallbacks = [];
 let jobCancelFlags = new Set();
+// Identical downloads share a staging folder, so only one of them runs at once.
+const activeKeys = new Set();
 
 const QUEUE_FILE = process.env.YTDLP_QUEUE_FILE || path.join(DATA_DIR, 'queue.json');
+const SETTINGS_FILE = path.join(DATA_DIR, 'queue-settings.json');
 let saveTimer = null;
 let lastSavedAt = 0;
 
@@ -112,6 +116,7 @@ function loadPersistedJobs() {
             createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
             filename: typeof item.filename === 'string' ? item.filename : undefined,
             error: typeof item.error === 'string' ? item.error.slice(0, MAX_ERROR_LENGTH) : undefined,
+            note: typeof item.note === 'string' ? item.note.slice(0, 100) : undefined,
             totalBytes: Number.isFinite(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : undefined,
             downloadedBytes: Number.isFinite(item.downloadedBytes) && item.downloadedBytes > 0 ? item.downloadedBytes : 0,
             options,
@@ -169,8 +174,24 @@ function clearKillTimer(job) {
     }
 }
 
+function clampConcurrency(n) {
+    return Math.max(1, Math.min(MAX_CONCURRENCY, Number(n) || DEFAULT_CONCURRENCY));
+}
+
+function loadConcurrency() {
+    try {
+        maxConcurrency = clampConcurrency(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).concurrency);
+    } catch {}
+}
+
 export function setConcurrency(n) {
-    maxConcurrency = Math.max(1, Math.min(MAX_CONCURRENCY, Number(n) || DEFAULT_CONCURRENCY));
+    maxConcurrency = clampConcurrency(n);
+    try {
+        ensureDir(DATA_DIR);
+        fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ concurrency: maxConcurrency }));
+    } catch (err) {
+        console.error('Failed to save the concurrency setting:', err);
+    }
     processQueue();
 }
 
@@ -241,6 +262,7 @@ export function cancelJob(id) {
     if (!job) return false;
     if (job.status === 'queued') {
         jobs.delete(id);
+        discardUnused(keyOf(job));
         emitProgress({ ...job, status: 'removed' });
         saveJobsNow();
         return true;
@@ -264,9 +286,22 @@ export function deleteJob(id) {
         terminateProcess(job);
     }
     jobs.delete(id);
+    // A running job's folder is removed once its process has exited.
+    if (job.status !== 'downloading') discardUnused(keyOf(job));
     emitProgress({ ...job, status: 'removed' });
     saveJobsNow();
     return true;
+}
+
+function keyOf(job) {
+    return downloadKey(job.url, job.options);
+}
+
+// Partial files survive while any job still wants them, so Retry can resume.
+function discardUnused(key) {
+    if (activeKeys.has(key)) return;
+    if (Array.from(jobs.values()).some(j => j.status !== 'completed' && keyOf(j) === key)) return;
+    discard(key);
 }
 
 export function clearJobs(filter) {
@@ -321,13 +356,16 @@ export function onProgress(callback) {
 // start the next queued job.
 export function processQueue() {
     while (activeCount < maxConcurrency) {
-        const queued = Array.from(jobs.values()).find(j => j.status === 'queued');
+        const queued = Array.from(jobs.values())
+            .find(j => j.status === 'queued' && !activeKeys.has(keyOf(j)));
         if (!queued) break;
+        const key = keyOf(queued);
+        activeKeys.add(key);
         activeCount++;
         queued.status = 'downloading';
         queued.progress = 0;
         emitProgress(queued);
-        executeJob(queued)
+        executeJob(queued, key)
             .catch((err) => {
                 if (jobs.has(queued.id) && queued.status === 'downloading') {
                     queued.status = 'failed';
@@ -337,12 +375,14 @@ export function processQueue() {
             })
             .finally(() => {
                 activeCount--;
+                activeKeys.delete(key);
+                if (!jobs.has(queued.id)) discardUnused(key);
                 processQueue();
             });
     }
 }
 
-async function executeJob(job) {
+async function executeJob(job, key) {
     try {
         const ytdlpBin = resolveBinary('yt-dlp');
         ensureDir(DOWNLOADS_DIR);
@@ -355,9 +395,21 @@ async function executeJob(job) {
             return;
         }
         job.url = jobUrl;
+        job.note = undefined;
+
+        const existing = findExisting(key);
+        if (existing) {
+            job.status = 'completed';
+            job.progress = 100;
+            job.filename = existing;
+            job.note = 'Already downloaded';
+            emitProgress(job);
+            saveJobsNow();
+            return;
+        }
 
         const makeArgs = (formatSelector) => {
-            const args = buildJobArgs(job.options, formatSelector);
+            const args = buildJobArgs(job.options, formatSelector, stagingDir(key));
             args.push('--newline', '--progress', '--no-simulate', '--no-quiet');
             args.push('--progress-template', PROGRESS_TEMPLATE);
             // The planned size describes the video, which captions don't fetch.
@@ -427,15 +479,11 @@ async function executeJob(job) {
                 } else if (code === 0 && captionsOnly && !captionFile(filename, subFormat)) {
                     resolve({ ok: false, error: 'No captions in that language for this video' });
                 } else if (code === 0) {
-                    job.status = 'completed';
-                    job.progress = 100;
-                    if (job.totalBytes > 0) job.downloadedBytes = job.totalBytes;
-                    job.speed = undefined;
-                    job.eta = undefined;
-                    job.filename = captionsOnly ? captionFile(filename, subFormat) : extractFilename(filename);
-                    emitIfTracked(job);
-                    saveJobsNow();
-                    resolve({ ok: true });
+                    try {
+                        resolve(complete(job, key, filename));
+                    } catch (err) {
+                        resolve({ ok: false, error: `Couldn't save the file: ${err.message}` });
+                    }
                 } else {
                     resolve({
                         ok: false,
@@ -484,11 +532,33 @@ async function executeJob(job) {
     }
 }
 
+// Moves the finished files into the library and marks the job done.
+function complete(job, key, stdout) {
+    const { captionsOnly, subFormat } = job.options;
+    const printed = captionsOnly ? captionFile(stdout, subFormat) : extractFilename(stdout);
+    const moved = publish(key);
+    // yt-dlp also exits successfully when a filter skips the video entirely.
+    if (!moved.size && !printed) {
+        return { ok: false, error: 'yt-dlp finished without saving a file. Check the filters in Settings.' };
+    }
+    job.filename = moved.get(printed) || printed;
+    if (moved.size) remember(key, job.filename, Array.from(moved.values()));
+    job.status = 'completed';
+    job.progress = 100;
+    if (job.totalBytes > 0) job.downloadedBytes = job.totalBytes;
+    job.speed = undefined;
+    job.eta = undefined;
+    emitIfTracked(job);
+    saveJobsNow();
+    return { ok: true };
+}
+
 function isFormatError(message) {
     return /requested format is not available|couldn'?t find format|no such format/i.test(String(message || ''));
 }
 
 // Restore persisted jobs (if any) and immediately fill the free slots so a
 // restart continues queued/interrupted downloads.
+loadConcurrency();
 loadPersistedJobs();
 processQueue();

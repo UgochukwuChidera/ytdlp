@@ -95,7 +95,9 @@ The restart matters: `setup` rebuilds the page, but a server that is already run
 | Downloads | `~/Downloads/ytdlp-app` (override with `YTDLP_DOWNLOADS_DIR`) |
 | Binaries, queue, subscriptions, download defaults | `~/.local/share/ytdlp-app` on Linux, `~/Library/Application Support/ytdlp-app` on macOS |
 
-The yt-dlp options and the parallel-download count are kept in memory and reset when the server restarts.
+Files are named after the video's title. If that name is already taken by something else, the new file gets ` (2)`, ` (3)` and so on. Asking for the same download again while the file is still there does nothing and says "Already downloaded". Unfinished downloads wait in a hidden `.partial` folder.
+
+The proxy and other network options are also used for lookups and subscription checks.
 
 ## Configuration (env vars)
 

@@ -58,6 +58,8 @@ const flush = async () => {
 };
 
 function finish(proc) {
+  // A successful run prints the file it saved.
+  proc.stdout.emit('data', '/fake/downloads/video.mp4\n');
   proc.emit('close', 0);
 }
 

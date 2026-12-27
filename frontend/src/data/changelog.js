@@ -1,6 +1,16 @@
-export const appVersion = '2.1.0'
+export const appVersion = '2.1.1'
 
 export const changelog = [
+  {
+    version: '2.1.1',
+    date: '27 Dec 2026',
+    items: [
+      'A taken filename now gets a number instead of the download being silently skipped.',
+      'Proxy settings apply to lookups and subscriptions too.',
+      'yt-dlp options and the parallel-download count survive a restart.',
+      'Options that never took effect are no longer shown.',
+    ],
+  },
   {
     version: '2.1.0',
     date: '26 Dec 2026',

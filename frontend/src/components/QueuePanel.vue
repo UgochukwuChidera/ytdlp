@@ -71,6 +71,7 @@ const has = (status) => jobs.value.some((j) => j.status === status)
 const lastLine = (text) => String(text || 'Download failed').trim().split('\n').pop()
 
 function detail(job) {
+  if (job.status === 'completed' && job.note) return job.note
   if (job.status === 'completed' && job.options?.captionsOnly) return 'Captions saved'
   if (job.status === 'completed') return job.totalBytes ? bytes(job.totalBytes) : 'Done'
   if (job.status === 'queued') return 'Waiting for a slot'

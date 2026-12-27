@@ -6,8 +6,6 @@ import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import {
     checkBinaries,
-    getBinDir,
-    resolveBinary,
     downloadYtdlp,
     downloadFfmpeg,
     getLatestYtdlpVersion,
@@ -40,27 +38,22 @@ import {
     onChannels,
     refreshChannelMetadata,
 } from './src/channel-manager.js';
-import { YTDLP_OPTIONS } from './src/ytdlp-options.js';
 import {
     normalizeVideoUrl,
     sanitizeOutputTemplate,
     sanitizeSubLangs,
-    filterExtraArgs,
-    buildQualityArgs,
-    extractFilename,
 } from './src/ytdlp-args.js';
 import {
     applySavedOptions,
     resetSavedOptions,
     getSavedOptions,
-    savedOptionsToArgs,
+    usableOptions,
 } from './src/saved-options.js';
 import { dumpJson } from './src/ytdlp-runner.js';
 import { previewCommand } from './src/job-command.js';
 import { shapeLookup } from './src/lookup.js';
 import {
     getOutputDefaults,
-    getEffectiveDefaults,
     setOutputDefaults,
 } from './src/output-defaults.js';
 
@@ -118,10 +111,6 @@ if (!fs.existsSync(downloadsDir)) {
     fs.mkdirSync(downloadsDir, { recursive: true });
 }
 
-function deepClone(value) {
-    return JSON.parse(JSON.stringify(value));
-}
-
 // Resolve a request filename to a path strictly inside the downloads dir.
 // Rejects path separators and traversal segments.
 function safeFilePath(filename) {
@@ -149,7 +138,7 @@ app.get('/api/status', (req, res) => {
                 completed: jobs.filter(j => j.status === 'completed').length,
                 failed: jobs.filter(j => j.status === 'failed').length,
             },
-            options: deepClone(YTDLP_OPTIONS),
+            options: usableOptions(),
         });
     } catch (error) {
         console.error('Status error:', error);
@@ -374,7 +363,7 @@ app.get('/api/setup/download/:binary', async (req, res) => {
 });
 
 app.get('/api/options', (req, res) => {
-    res.json({ _platform: process.platform, ...deepClone(YTDLP_OPTIONS), saved: getSavedOptions() });
+    res.json({ _platform: process.platform, ...usableOptions(), saved: getSavedOptions() });
 });
 
 // One yt-dlp run that answers "is this a video or a playlist?" and returns
@@ -414,142 +403,6 @@ app.post('/api/preview', (req, res) => {
     } catch (error) {
         console.error('Preview error:', error);
         res.status(500).json({ error: 'Failed to build the command' });
-    }
-});
-
-app.get('/api/format-list', async (req, res) => {
-    const url = normalizeVideoUrl(req.query.url);
-    if (!url) return res.status(400).json({ error: 'URL is required' });
-
-    try {
-        const data = await dumpJson(url, ['--no-playlist']);
-        const formats = Array.isArray(data) ? data : (data.formats || []);
-        res.json(formats);
-    } catch (error) {
-        console.error('Format list error:', error);
-        res.status(500).json({ error: 'Failed to fetch format list' });
-    }
-});
-
-app.get('/api/metadata', async (req, res) => {
-    const url = normalizeVideoUrl(req.query.url);
-    if (!url) return res.status(400).json({ error: 'URL is required' });
-
-    try {
-        const metadata = await dumpJson(url, ['--no-playlist', '--prefer-free-formats', '--youtube-skip-dash-manifest']);
-        res.json(metadata);
-    } catch (error) {
-        console.error('Metadata fetch error:', error);
-        res.status(500).json({ error: 'Failed to fetch metadata' });
-    }
-});
-
-app.get('/api/scrape', async (req, res) => {
-    const url = normalizeVideoUrl(req.query.url);
-    if (!url) return res.status(400).json({ error: 'URL is required' });
-
-    try {
-        const data = await dumpJson(url, ['--flat-playlist']);
-        res.json(data);
-    } catch (error) {
-        console.error('Scrape error:', error);
-        res.status(500).json({ error: 'Failed to scrape URL' });
-    }
-});
-
-app.post('/api/download', (req, res) => {
-    const url = normalizeVideoUrl(req.body.url);
-    if (!url) {
-        return res.status(400).json({ error: 'A valid http(s) URL is required' });
-    }
-
-    const { outputTemplate, extraArgs, format, quality, audioOnly, audioFormat, audioQuality, formatSelector } = req.body;
-    if (outputTemplate && !sanitizeOutputTemplate(outputTemplate)) {
-        return res.status(400).json({ error: 'Invalid output template' });
-    }
-
-    try {
-        const ytdlpBin = resolveBinary('yt-dlp');
-        if (!fs.existsSync(ytdlpBin)) {
-            return res.status(500).json({ error: 'yt-dlp binary not found. Please run setup first.' });
-        }
-
-        const binDir = getBinDir();
-        const effective = getEffectiveDefaults(req.body.area);
-        const resolvedFormat = format === undefined
-            ? (effective && effective.videoFormat !== 'auto' ? effective.videoFormat : undefined)
-            : (format === 'auto' ? undefined : format);
-        const resolvedAudioFormat = audioFormat || (effective ? effective.audioFormat : 'm4a');
-        const resolvedQuality = quality ?? (effective ? effective.quality : undefined);
-        const extraArgsFiltered = [
-            ...filterExtraArgs(extraArgs),
-            ...savedOptionsToArgs(),
-        ];
-        const args = buildQualityArgs(
-            {
-                format: resolvedFormat,
-                quality: resolvedQuality,
-                audioOnly,
-                audioFormat: resolvedAudioFormat,
-                audioQuality,
-                formatSelector,
-                outputTemplate,
-            },
-            { binDir, downloadsDir, extraArgs: extraArgsFiltered },
-        );
-        args.push('--print', 'after_move:filename');
-        args.push('--no-simulate');
-        // `--` ensures the URL can never be parsed as a yt-dlp flag.
-        args.push('--', url);
-
-        const subprocess = spawn(ytdlpBin, args);
-        let filename = '';
-        let errData = '';
-
-        // If the client aborts (navigated away, closed the tab), don't leave
-        // yt-dlp running to completion unmonitored.
-        req.on('close', () => {
-            if (!res.writableEnded) {
-                try { subprocess.kill('SIGTERM'); } catch {}
-            }
-        });
-
-        subprocess.stdout.on('data', (data) => {
-            const text = data.toString();
-            // Rolling tail: the final filename print is always the last
-            // stdout output, so don't let progress noise push it out.
-            if (filename.length + text.length > 200000) {
-                filename = filename.slice(-100000);
-            }
-            filename += text;
-        });
-
-        subprocess.stderr.on('data', (data) => {
-            if (errData.length < 50000) errData += data.toString();
-            console.error(`yt-dlp stderr: ${data}`);
-        });
-
-        subprocess.on('close', (code) => {
-            if (res.writableEnded) return;
-            if (code === 0) {
-                res.json({ success: true, filename: extractFilename(filename) });
-            } else {
-                console.error('yt-dlp exited with code', code);
-                res.status(500).json({ error: 'Download failed', details: errData.slice(0, 2000) });
-            }
-        });
-
-        subprocess.on('error', (err) => {
-            console.error('Subprocess error:', err);
-            if (!res.headersSent) {
-                res.status(500).json({ error: 'Failed to initiate download' });
-            }
-        });
-    } catch (error) {
-        console.error('Download init error:', error);
-        if (!res.headersSent) {
-            res.status(500).json({ error: 'Failed to initiate download' });
-        }
     }
 });
 
@@ -830,6 +683,8 @@ app.get('/api/files', (req, res) => {
         const fileInfos = files.map(file => {
             try {
                 const stats = fs.statSync(path.join(downloadsDir, file));
+                // The hidden folder of unfinished downloads is not a file.
+                if (!stats.isFile()) return null;
                 return {
                     name: file,
                     size: stats.size,

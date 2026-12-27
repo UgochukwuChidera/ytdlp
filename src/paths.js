@@ -19,7 +19,7 @@ function getAppDataDir() {
     return path.join(home, '.local', 'share', 'ytdlp-app');
 }
 
-export const DATA_DIR = getAppDataDir();
+export const DATA_DIR = process.env.YTDLP_DATA_DIR || getAppDataDir();
 export const BIN_DIR = path.join(DATA_DIR, 'bin');
 // Downloads live next to the OS Downloads folder like a regular app.
 export const DOWNLOADS_DIR =

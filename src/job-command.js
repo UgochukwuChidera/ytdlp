@@ -32,14 +32,14 @@ export function resolveJobOptions(request = {}) {
 }
 
 // argv for one job, without the progress-reporting flags the queue appends.
-export function buildJobArgs(options, formatSelector) {
+export function buildJobArgs(options, formatSelector, downloadsDir = DOWNLOADS_DIR) {
     const extraArgs = [
         ...filterExtraArgs(options.extraArgs),
         ...savedOptionsToArgs(),
     ];
     return buildQualityArgs(
         formatSelector ? { ...options, formatSelector } : options,
-        { binDir: getBinDir(), downloadsDir: DOWNLOADS_DIR, extraArgs },
+        { binDir: getBinDir(), downloadsDir, extraArgs },
     );
 }
 

@@ -1,6 +1,7 @@
 import { spawn } from 'child_process';
 import { resolveBinary } from './binary-manager.js';
 import { normalizeVideoUrl } from './ytdlp-args.js';
+import { savedNetworkArgs } from './saved-options.js';
 
 const DUMP_TIMEOUT_MS = 90000;
 const MAX_STDOUT_BYTES = 64 * 1024 * 1024;
@@ -14,7 +15,7 @@ export function dumpJson(url, flags = []) {
         return Promise.reject(new Error('Invalid URL'));
     }
     const bin = resolveBinary('yt-dlp');
-    const args = ['--dump-single-json', '--no-warnings', ...flags, '--', normalizedUrl];
+    const args = ['--dump-single-json', '--no-warnings', ...savedNetworkArgs(), ...flags, '--', normalizedUrl];
 
     return new Promise((resolve, reject) => {
         const detached = process.platform !== 'win32';

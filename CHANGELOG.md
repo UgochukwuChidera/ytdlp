@@ -2,6 +2,18 @@
 
 All notable changes to the YT-DLP Web Interface.
 
+## [2.1.1] — 2026-12-27
+
+### Fixed
+- A download whose filename was already taken was skipped but reported as completed. Files keep the video title and get a number when the name is taken.
+- Proxy and other network options now apply to lookups and subscription checks.
+- yt-dlp options and the parallel-download count survive a restart.
+- Settings no longer offers options that were silently dropped, such as the cookies file.
+- Updated dependencies with known vulnerabilities.
+
+### Removed
+- Unused endpoints `/api/metadata`, `/api/scrape`, `/api/format-list` and `POST /api/download`.
+
 ## [2.1.0] — 2026-12-26
 
 ### Added

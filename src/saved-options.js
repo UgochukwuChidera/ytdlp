@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { DATA_DIR, ensureDir } from './paths.js';
 import { YTDLP_OPTIONS } from './ytdlp-options.js';
 import { isDangerousFlag } from './ytdlp-args.js';
 
@@ -9,7 +12,33 @@ const KNOWN_FLAGS = new Set(Object.values(YTDLP_OPTIONS).flat().map(o => o.flag)
 // files are written or what yt-dlp prints, which our parsing depends on.
 const BLOCKED_FLAGS = new Set(['-o', '-P', '--paths', '-s', '--simulate', '--print', '--dump-json', '--dump-single-json']);
 
+// Flags the lookup and subscription checks need too, to reach the same sites.
+const NETWORK_FLAGS = new Set((YTDLP_OPTIONS.network || []).map(o => o.flag));
+
+// Owner-only, because a proxy address can carry a password.
+const FILE = path.join(DATA_DIR, 'saved-options.json');
+
 let saved = {};
+
+function persist() {
+    try {
+        ensureDir(DATA_DIR);
+        fs.writeFileSync(`${FILE}.tmp`, JSON.stringify(saved), { mode: 0o600 });
+        fs.renameSync(`${FILE}.tmp`, FILE);
+    } catch (err) {
+        console.error('Failed to save yt-dlp options:', err);
+    }
+}
+
+function isApplied(flag) {
+    return !BLOCKED_FLAGS.has(flag) && !isDangerousFlag(flag);
+}
+
+// The catalogue minus flags that would be dropped, so none looks like it works.
+export function usableOptions() {
+    return Object.fromEntries(Object.entries(YTDLP_OPTIONS)
+        .map(([group, options]) => [group, options.filter(o => isApplied(o.flag)).map(o => ({ ...o }))]));
+}
 
 function validateValue(def, value) {
     if (def.type === 'boolean') return value === true || value === 'true' ? true : null;
@@ -32,7 +61,7 @@ export function applySavedOptions(options) {
     const applied = [];
     for (const [key, rawValue] of Object.entries(options)) {
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-        if (!KNOWN_FLAGS.has(key) || BLOCKED_FLAGS.has(key)) continue;
+        if (!KNOWN_FLAGS.has(key) || !isApplied(key)) continue;
         const def = Object.values(YTDLP_OPTIONS).flat().find(o => o.flag === key);
         if (!def) continue;
         const value = validateValue(def, rawValue);
@@ -40,11 +69,13 @@ export function applySavedOptions(options) {
         saved[key] = value;
         applied.push(key);
     }
+    persist();
     return applied;
 }
 
 export function resetSavedOptions() {
     saved = {};
+    persist();
 }
 
 export function getSavedOptions() {
@@ -55,10 +86,10 @@ export function getSavedOptions() {
 // Defence-in-depth: even though the catalogue is curated, run every flag
 // through isDangerousFlag so a future catalogue entry can't bypass the
 // extraArgs blocklist.
-export function savedOptionsToArgs() {
+export function savedOptionsToArgs(only) {
     const args = [];
     for (const [flag, value] of Object.entries(saved)) {
-        if (BLOCKED_FLAGS.has(flag) || isDangerousFlag(flag)) continue;
+        if (!isApplied(flag) || (only && !only.has(flag))) continue;
         if (value === true) {
             args.push(flag);
         } else {
@@ -67,3 +98,13 @@ export function savedOptionsToArgs() {
     }
     return args;
 }
+
+export function savedNetworkArgs() {
+    return savedOptionsToArgs(NETWORK_FLAGS);
+}
+
+// Restore through the same validation a request goes through.
+try {
+    const stored = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    applySavedOptions(stored);
+} catch {}
