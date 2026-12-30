@@ -51,9 +51,11 @@ const add = (body) => attempt(async () => {
   return true
 })
 
-const addBatch = (body) => attempt(async () => {
-  const data = await post('/api/download/queue/batch', body)
-  useToast().showToast(`Added ${data.count} to the queue`, 'success')
+// One toast for the whole selection, however many requests it takes.
+const addBatches = (bodies) => attempt(async () => {
+  let total = 0
+  for (const body of bodies) total += (await post('/api/download/queue/batch', body)).count
+  useToast().showToast(`Added ${total} to the queue`, 'success')
   return true
 })
 
@@ -73,5 +75,5 @@ const retry = (job) => attempt(async () => {
 const pending = computed(() => jobs.value.filter((j) => ['downloading', 'queued', 'paused'].includes(j.status)).length)
 
 export function useQueue() {
-  return { jobs, connected, pending, connect, add, addBatch, pause, resume, remove, retry, clear, pauseAll, resumeAll }
+  return { jobs, connected, pending, connect, add, addBatches, pause, resume, remove, retry, clear, pauseAll, resumeAll }
 }

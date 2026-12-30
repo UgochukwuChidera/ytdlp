@@ -10,6 +10,7 @@ export const changelog = [
       'yt-dlp options and the parallel-download count survive a restart.',
       'Options that never took effect are no longer shown.',
       'The download button for selected videos stays on screen.',
+      'Formats open under each video in a list, and each can have its own quality.',
     ],
   },
   {

@@ -84,14 +84,14 @@
       </header>
       <template v-if="result.entries.length">
         <OptionsBar :options="options" />
-        <VideoList v-model="selected" :items="result.entries" @queue="queueOne" @view="view" />
-        <CommandPreview v-if="selected.length" :url="selected[0]" :body="body" />
-        <p v-if="selected.length > 1" class="muted small">The command is shown for the first selected video; the others differ only in the link.</p>
+        <VideoList v-model="selected" :items="result.entries" :options="options" :choices="choices" @choose="choose" @queue="queueOne" @view="view" />
+        <CommandPreview v-if="selected.length" :url="selected[0]" :body="bodyFor(options, choices[selected[0]])" />
+        <p v-if="selected.length > 1" class="muted small">The command is shown for the first selected video; the others differ in the link and any format of their own.</p>
         <div class="row" :class="{ actionbar: selected.length }">
           <button type="button" class="btn primary big" :disabled="!selected.length || busy" @click="downloadSelected">
             Download {{ selected.length }} {{ selected.length === 1 ? 'video' : 'videos' }}
           </button>
-          <button v-if="selected.length" type="button" class="btn big" @click="selected = []">Clear selection</button>
+          <button v-if="selected.length" type="button" class="btn big" @click="clear">Clear selection</button>
         </div>
       </template>
       <div v-else class="empty">No videos found at this link.</div>
@@ -111,24 +111,27 @@ import { useQueue } from '../composables/useQueue'
 import { useSystem } from '../composables/useSystem'
 import { bytes, count, date, duration, thumbnail } from '../lib/format'
 import { defaultTrack, trackKey } from '../lib/captions'
+import { useSelection } from '../composables/useSelection'
+import { batches, bodyFor } from '../lib/choice'
 import { closestQuality, presetRows } from '../lib/presets'
 
 const { input, loading, error, result, previous, lookup, back } = useLookup()
-const { add, addBatch } = useQueue()
+const { add, addBatches } = useQueue()
 const { missing } = useSystem()
 const options = useOutputOptions('home')
 
 const selector = ref('')
 const track = ref('')
 const silent = ref(false)
-const selected = ref([])
+// Keyed by the link, so returning to a playlist keeps what was ticked.
+const { selected: selection, choices, choose, clear } = useSelection(() => `playlist:${result.value?.query}`)
+const selected = selection(() => result.value?.entries?.map((v) => v.url) || [])
 const busy = ref(false)
 
 // A new result starts clean: format codes only mean something for their own video.
 watch(result, (next) => {
   selector.value = ''
   track.value = defaultTrack(next?.captions || [])
-  selected.value = next?.kind === 'playlist' ? next.entries.map((v) => v.url) : []
 }, { immediate: true })
 
 const video = computed(() => result.value.video)
@@ -195,11 +198,14 @@ async function downloadSelected() {
   busy.value = true
   const chosen = new Set(selected.value)
   const items = result.value.entries.filter((v) => chosen.has(v.url))
-  await addBatch({ ...body.value, urls: items.map((v) => v.url), titles: items.map((v) => v.title) })
+  // Ticks stay, as before; per-video formats don't carry into the next download.
+  if (await addBatches(batches(items, options, choices.value))) {
+    for (const url of Object.keys(choices.value)) choose(url, null)
+  }
   busy.value = false
 }
 
-const queueOne = (item) => add({ ...body.value, url: item.url, title: item.title })
+const queueOne = (item) => add({ ...bodyFor(options, choices.value[item.url]), url: item.url, title: item.title })
 const view = (item) => lookup(item.url, { keepPrevious: true })
 </script>
 

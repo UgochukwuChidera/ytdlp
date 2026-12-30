@@ -46,10 +46,10 @@
         <div v-if="state.error" class="notice error">{{ state.error }}</div>
         <template v-if="state.videos.length">
           <OptionsBar :options="options" />
-          <VideoList v-model="selected" :items="state.videos" @queue="queueOne" @view="view" />
+          <VideoList v-model="selected" :items="state.videos" :options="options" :choices="choices" @choose="choose" @queue="queueOne" @view="view" />
           <div class="row" :class="{ actionbar: selected.length }">
             <button type="button" class="btn primary" :disabled="!selected.length" @click="downloadSelected">Download selected ({{ selected.length }})</button>
-            <button v-if="selected.length" type="button" class="btn" @click="selected = []">Clear selection</button>
+            <button v-if="selected.length" type="button" class="btn" @click="clear">Clear selection</button>
             <button v-if="state.hasMore" type="button" class="btn" :disabled="state.loading" @click="loadMoreVideos">{{ state.loading ? 'Loading…' : 'Load more' }}</button>
           </div>
         </template>
@@ -68,7 +68,9 @@ import VideoList from '../components/VideoList.vue'
 import { useChannels } from '../composables/useChannels'
 import { useDialog } from '../composables/useDialog'
 import { useLookup } from '../composables/useLookup'
-import { requestBody, useOutputOptions } from '../composables/useOutputOptions'
+import { useOutputOptions } from '../composables/useOutputOptions'
+import { useSelection } from '../composables/useSelection'
+import { batches, bodyFor } from '../lib/choice'
 import { useQueue } from '../composables/useQueue'
 import { useToast } from '../composables/useToast'
 import { count } from '../lib/format'
@@ -80,16 +82,17 @@ const {
   start, stop, subscribeChannel, unsubscribeChannel, updateChannelDetails, refreshChannel,
   selectChannel, setVideoType, reloadVideos, loadMoreVideos, nameFromChannelUrl,
 } = useChannels()
-const { add, addBatch } = useQueue()
+const { add, addBatches } = useQueue()
 const { confirmDialog } = useDialog()
 const { showToast } = useToast()
 const { lookup } = useLookup()
 const router = useRouter()
 const options = useOutputOptions('channels')
+const { selected: selection, choices, choose, clear } = useSelection(() => `channel:${selectedChannelId.value}`)
+const selected = selection()
 
 const newUrl = ref('')
 const search = ref('')
-const selected = ref([])
 const editing = ref(null)
 const refreshing = ref(false)
 
@@ -97,7 +100,6 @@ onMounted(start)
 onUnmounted(stop)
 
 watch(selectedChannelId, () => {
-  selected.value = []
   editing.value = null
 })
 
@@ -171,14 +173,12 @@ function setType(type) {
   setVideoType(type)
 }
 
-const queueOne = (item) => add({ ...requestBody(options), url: item.url, title: item.title })
+const queueOne = (item) => add({ ...bodyFor(options, choices.value[item.url]), url: item.url, title: item.title })
 
 async function downloadSelected() {
   const chosen = new Set(selected.value)
   const items = state.value.videos.filter((v) => chosen.has(v.url))
-  if (await addBatch({ ...requestBody(options), urls: items.map((v) => v.url), titles: items.map((v) => v.title) })) {
-    selected.value = []
-  }
+  if (await addBatches(batches(items, options, choices.value))) clear()
 }
 
 function view(item) {
