@@ -87,10 +87,11 @@
         <VideoList v-model="selected" :items="result.entries" @queue="queueOne" @view="view" />
         <CommandPreview v-if="selected.length" :url="selected[0]" :body="body" />
         <p v-if="selected.length > 1" class="muted small">The command is shown for the first selected video; the others differ only in the link.</p>
-        <div class="row">
+        <div class="row" :class="{ actionbar: selected.length }">
           <button type="button" class="btn primary big" :disabled="!selected.length || busy" @click="downloadSelected">
             Download {{ selected.length }} {{ selected.length === 1 ? 'video' : 'videos' }}
           </button>
+          <button v-if="selected.length" type="button" class="btn big" @click="selected = []">Clear selection</button>
         </div>
       </template>
       <div v-else class="empty">No videos found at this link.</div>

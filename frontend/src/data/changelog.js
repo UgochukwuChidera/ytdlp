@@ -9,6 +9,7 @@ export const changelog = [
       'Proxy settings apply to lookups and subscriptions too.',
       'yt-dlp options and the parallel-download count survive a restart.',
       'Options that never took effect are no longer shown.',
+      'The download button for selected videos stays on screen.',
     ],
   },
   {

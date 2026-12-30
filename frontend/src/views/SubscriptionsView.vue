@@ -47,8 +47,9 @@
         <template v-if="state.videos.length">
           <OptionsBar :options="options" />
           <VideoList v-model="selected" :items="state.videos" @queue="queueOne" @view="view" />
-          <div class="row">
+          <div class="row" :class="{ actionbar: selected.length }">
             <button type="button" class="btn primary" :disabled="!selected.length" @click="downloadSelected">Download selected ({{ selected.length }})</button>
+            <button v-if="selected.length" type="button" class="btn" @click="selected = []">Clear selection</button>
             <button v-if="state.hasMore" type="button" class="btn" :disabled="state.loading" @click="loadMoreVideos">{{ state.loading ? 'Loading…' : 'Load more' }}</button>
           </div>
         </template>

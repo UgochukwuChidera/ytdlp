@@ -9,6 +9,7 @@ All notable changes to the YT-DLP Web Interface.
 - Proxy and other network options now apply to lookups and subscription checks.
 - yt-dlp options and the parallel-download count survive a restart.
 - Settings no longer offers options that were silently dropped, such as the cookies file.
+- The download button for selected videos stays on screen instead of sitting below the whole list.
 - Updated dependencies with known vulnerabilities.
 
 ### Removed
