@@ -9,6 +9,7 @@ export const changelog = [
       'Proxy settings apply to lookups and subscriptions too.',
       'yt-dlp options and the parallel-download count survive a restart.',
       'Options that never took effect are no longer shown.',
+      'A new subscription no longer shows up twice.',
       'The download button for selected videos stays on screen.',
       'Formats open under each video in a list, and each can have its own quality.',
     ],

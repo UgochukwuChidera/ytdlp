@@ -110,7 +110,12 @@ async function subscribeChannel(url, name) {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error || 'Failed to subscribe')
     optimistic.delete(id)
-    channels.value = channels.value.map(channel => channel.id === id ? data.channel : channel)
+    // The event stream often lists the new channel before this reply arrives (and
+    // an existing link returns a channel already shown), so only add it if absent.
+    const listed = channels.value.some(channel => channel.id === data.channel.id)
+    channels.value = listed
+      ? channels.value.filter(channel => channel.id !== id)
+      : channels.value.map(channel => channel.id === id ? data.channel : channel)
     return { ok: true, channel: data.channel }
   } catch (error) {
     optimistic.delete(id)

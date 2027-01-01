@@ -11,6 +11,7 @@ All notable changes to the YT-DLP Web Interface.
 - Settings no longer offers options that were silently dropped, such as the cookies file.
 - The download button for selected videos stays on screen instead of sitting below the whole list.
 - Formats open under each video in a list instead of leaving the page, and each selected video can have its own quality.
+- A newly added subscription no longer shows up twice.
 - Updated dependencies with known vulnerabilities.
 
 ### Removed
